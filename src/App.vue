@@ -8,6 +8,7 @@ import {
 import { useUserStore } from './stores/user'
 import { useSettingsStore } from './stores/settings'
 import { avatarUrl } from './lib/avatar'
+import { APP_RELEASE } from './lib/version'
 
 const user = useUserStore()
 const settings = useSettingsStore()
@@ -81,7 +82,7 @@ watch(() => user.user?.id, id => { if (id) settings.loadRemote(id) }, { immediat
               <n-layout-header class="header" bordered :style="glassStyle">
                 <div class="logo" @click="router.push('/')">
                   <span class="logo-icon">⌨️</span>
-                  <span class="logo-text">键途 <small>KeyPath</small></span>
+                  <span class="logo-text">键途 <small>KeyPath · {{ APP_RELEASE }}</small></span>
                 </div>
                 <div class="header-right">
                   <template v-if="user.isLogin">
@@ -106,7 +107,7 @@ watch(() => user.user?.id, id => { if (id) settings.loadRemote(id) }, { immediat
                 </n-layout-sider>
                 <n-layout-content :native-scrollbar="false"
                   :content-style="{ padding: '20px', minHeight: '100%', ...contentGlass }" style="background: transparent">
-                  <router-view />
+                  <router-view :key="route.path" />
                 </n-layout-content>
               </n-layout>
             </n-layout>

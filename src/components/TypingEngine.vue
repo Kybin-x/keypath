@@ -5,6 +5,7 @@ import { useSettingsStore } from '../stores/settings'
 import { playKey } from '../lib/sound'
 import KeyboardView from './KeyboardView.vue'
 import { pinyin } from 'pinyin-pro'
+import { typingSpeed } from '../lib/typingStats'
 
 const props = defineProps({
   text: { type: String, required: true },
@@ -13,6 +14,8 @@ const props = defineProps({
   showKeyboard: { type: Boolean, default: true },
   showPinyin: { type: Boolean, default: true },
   autoFocus: { type: Boolean, default: true },
+  autoStart: { type: Boolean, default: false }, // 任务从点击开始起计时，未输入也正常结束
+  strictInput: { type: Boolean, default: false }, // 课堂任务禁止非组合输入批量上屏
   meanings: { type: Object, default: null }, // {word: 中文释义}，打完单词后浮现
 })
 const emit = defineEmits(['finish', 'progress'])
@@ -33,6 +36,7 @@ const errorKeys = ref({})
 const composing = ref(false)
 const compBuffer = ref('')
 const focused = ref(false)
+const inputWarning = ref('')
 
 let timer = null
 let lastKeyTs = 0
@@ -46,29 +50,40 @@ function reset() {
   pos.value = 0; typedStates.value = []
   errorsTotal.value = 0; correctTotal.value = 0; typedTotal.value = 0
   loops.value = 0; elapsed.value = 0; activeSec.value = 0
-  errorKeys.value = {}; compBuffer.value = ''
+  errorKeys.value = {}; compBuffer.value = ''; composing.value = false
+  inputWarning.value = ''
+  lastKeyTs = 0; startTs = 0
   fullTarget.value = baseText.value
   clearInterval(timer); timer = null
   if (inputEl.value) inputEl.value.value = ''
+  if (props.autoStart) startTimer()
 }
 watch(baseText, reset)
-onBeforeUnmount(() => clearInterval(timer))
+onBeforeUnmount(() => { clearInterval(timer); clearTimeout(flashTimer) })
 
 function focus() { inputEl.value?.focus() }
 
 function startTimer() {
   if (started.value) return
   started.value = true
-  startTs = Date.now(); lastKeyTs = startTs
+  startTs = performance.now(); lastKeyTs = startTs
   timer = setInterval(() => {
-    elapsed.value = (Date.now() - startTs) / 1000
+    updateElapsed()
     if (props.durationSec > 0 && elapsed.value >= props.durationSec) finish()
+    else emit('progress', stats())
   }, 200)
 }
 
+function updateElapsed() {
+  if (!started.value || finished.value) return
+  const seconds = Math.max(0, (performance.now() - startTs) / 1000)
+  // 教师缩短限时不能倒拨已经流逝的时间，否则会把速度抬高。
+  elapsed.value = seconds
+}
+
 function noteActivity() {
-  const now = Date.now()
-  if (lastKeyTs) activeSec.value += Math.min((now - lastKeyTs) / 1000, 3)
+  const now = performance.now()
+  if (started.value) activeSec.value += Math.min(Math.max(0, (now - lastKeyTs) / 1000), 3)
   lastKeyTs = now
 }
 
@@ -76,8 +91,10 @@ function noteActivity() {
 function consume(chars) {
   if (finished.value || !chars) return
   startTimer()
+  updateElapsed()
+  if (props.durationSec > 0 && elapsed.value >= props.durationSec) { finish(); return }
   noteApplyChars(chars)
-  emit('progress', stats())
+  if (!finished.value) emit('progress', stats())
 }
 
 // 释义浮现：到达单词边界且整词打对时显示中文
@@ -130,7 +147,11 @@ function noteApplyChars(chars) {
 }
 
 function onKeydown(e) {
-  if (finished.value) return
+  if (finished.value || !e.isTrusted) return
+  if (e.repeat) { e.preventDefault(); return }
+  if (!composing.value && !e.ctrlKey && !e.metaKey && (e.key.length === 1 || e.key === 'Enter')) startTimer()
+  updateElapsed()
+  if (started.value && props.durationSec > 0 && elapsed.value >= props.durationSec) { finish(); return }
   if (e.key === 'Backspace' && !composing.value) {
     e.preventDefault()
     if (pos.value > windowStart.value) {
@@ -159,42 +180,56 @@ function stripAutoPair(v) {
 }
 
 function onInput(e) {
+  if (!e.isTrusted || /paste|drop|replacement|history/i.test(e.inputType || '')) {
+    e.target.value = ''; return
+  }
   if (composing.value) { compBuffer.value = e.target.value; return }
-  const v = e.target.value
-  if (v) consume(stripAutoPair(v))
+  const v = stripAutoPair(e.target.value)
+  if (props.strictInput && Array.from(v).length > 1) {
+    inputWarning.value = '任务中不接受批量填入，请逐字输入；中文请使用输入法正常选词。'
+  } else if (v) { inputWarning.value = ''; consume(v) }
   e.target.value = ''
 }
-function onCompStart() { composing.value = true }
+function onCompStart(e) {
+  if (!e.isTrusted || finished.value) return
+  startTimer()
+  composing.value = true
+}
 function onCompEnd(e) {
+  if (!e.isTrusted || !composing.value) { e.target.value = ''; return }
   composing.value = false
   const v = e.target.value
   e.target.value = ''
   compBuffer.value = ''
-  if (v) consume(stripAutoPair(v))
+  // 输入法剪贴板、快捷短语也可能产生可信的 compositionend，不能只拦截 paste。
+  if (props.strictInput && Array.from(v).length > 32) {
+    inputWarning.value = '一次上屏超过 32 字，请分词或分句正常输入；本次批量文本未计分。'
+  } else if (v) { inputWarning.value = ''; consume(stripAutoPair(v)) }
+}
+
+function onBeforeInput(e) {
+  if (!e.isTrusted || /paste|drop|replacement|history/i.test(e.inputType || '')) e.preventDefault()
 }
 
 function stats() {
-  // 用真实流逝时间（elapsed）计算 CPM：停顿时间计入，速度自然下降
-  // 下限：max(elapsed, 已打字数/10字·秒, 0.5) 防止刚开始时天文数字
-  const active = Math.max(elapsed.value, correctTotal.value / 10, 0.5)
-  const minutes = active / 60
-  const cpm = correctTotal.value / minutes
-  const wpm = (correctTotal.value / 5) / minutes
-  // 错误累计计入准确率（退格修正不抹除错误记录）
+  const { cpm, wpm } = typingSpeed(correctTotal.value, elapsed.value)
+  // 按当前有效字符计算准确率；未输入不能获得满分准确率。
   const denom = correctTotal.value + errorsTotal.value
-  const accuracy = denom ? (correctTotal.value / denom) * 100 : 100
+  const accuracy = denom ? (correctTotal.value / denom) * 100 : 0
   return {
     cpm: Math.round(cpm), wpm: Math.round(wpm),
     accuracy: Math.round(accuracy * 10) / 10,
     errors: errorsTotal.value, correctChars: correctTotal.value, typedChars: typedTotal.value,
     durationSec: Math.round(elapsed.value * 10) / 10,
     activeSec: Math.round(activeSec.value * 10) / 10,
+    idleSec: started.value ? Math.max(0, (performance.now() - lastKeyTs) / 1000) : 0,
     errorKeys: { ...errorKeys.value }, loops: loops.value,
   }
 }
 
 function finish() {
   if (finished.value) return
+  updateElapsed()
   finished.value = true
   clearInterval(timer)
   emit('finish', stats())
@@ -277,7 +312,8 @@ const pinyinHints = computed(() => {
 </script>
 
 <template>
-  <div class="engine" :class="{ dark: settings.isDark }" @click="focus">
+  <div class="engine" :class="{ dark: settings.isDark }" @click="focus" @paste.prevent @drop.prevent @dragover.prevent>
+    <p v-if="inputWarning" role="alert" style="color: #b45309">{{ inputWarning }}</p>
     <div class="statbar">
       <div class="stat" v-if="remainSec !== null"><span class="label">剩余时间</span><span class="val time">{{ fmtTime(remainSec) }}</span></div>
       <div class="stat" v-else><span class="label">用时</span><span class="val time">{{ fmtTime(elapsed) }}</span></div>
@@ -297,6 +333,7 @@ const pinyinHints = computed(() => {
       </div>
       <!-- ghost-input 与 textarea-wrap 同级，覆盖在上方捕获键盘事件，但不在滚动容器内 -->
       <input ref="inputEl" class="ghost-input" autocomplete="off" autocapitalize="off" spellcheck="false"
+        @paste.prevent @drop.prevent @beforeinput="onBeforeInput"
         @keydown="onKeydown" @input="onInput" @compositionstart="onCompStart" @compositionend="onCompEnd"
         @focus="focused = true" @blur="focused = false" />
     </div>
