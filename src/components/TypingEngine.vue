@@ -36,7 +36,6 @@ const elapsed = ref(0)             // 总时长（含停顿）
 const activeSec = ref(0)           // 实际打字时长（键间隔>3s 按 3s 计）
 const errorKeys = ref({})
 const composing = ref(false)
-const compBuffer = ref('')
 const focused = ref(false)
 
 let timer = null
@@ -58,7 +57,7 @@ function reset() {
   pos.value = 0; typedStates.value = []
   errorsTotal.value = 0; correctTotal.value = 0; typedTotal.value = 0
   loops.value = 0; elapsed.value = 0; activeSec.value = 0
-  errorKeys.value = {}; compBuffer.value = ''; composing.value = false
+  errorKeys.value = {}; composing.value = false
   clearCompositionCommit()
   lastKeyTs = 0; startTs = 0
   fullTarget.value = baseText.value
@@ -69,7 +68,9 @@ function reset() {
 watch(baseText, reset)
 onBeforeUnmount(() => { clearInterval(timer); clearTimeout(flashTimer); clearCompositionCommit() })
 
-function focus() { inputEl.value?.focus() }
+function focus() {
+  if (!finished.value) inputEl.value?.focus({ preventScroll: true })
+}
 
 function startTimer() {
   if (started.value) return
@@ -179,7 +180,6 @@ function onKeydown(e) {
   if (e.key === 'Enter' && !composing.value) {
     e.preventDefault(); consume('\n'); return
   }
-  if (e.key === 'Tab') { e.preventDefault(); return }
 }
 
 function isBlockedTransfer(e) {
@@ -193,7 +193,7 @@ function onInput(e) {
   if (!e.isTrusted || isBlockedTransfer(e)) {
     e.target.value = ''; return
   }
-  if (composing.value || e.isComposing) { compBuffer.value = e.target.value; return }
+  if (composing.value || e.isComposing) return
   const v = e.target.value
   // 浏览器可能在 compositionend 后再发送同一次提交的 input，不能重复计分。
   const duplicate = compositionCommit !== null && (v === compositionCommit || (!v && e.data === compositionCommit))
@@ -213,7 +213,6 @@ function onCompEnd(e) {
   // data 是已确认的文字；取消输入时是空串，不能把尚未确认的拼音当作正文。
   const v = typeof e.data === 'string' ? e.data : e.target.value
   e.target.value = ''
-  compBuffer.value = ''
   clearCompositionCommit()
   if (v) {
     consume(v)
@@ -263,21 +262,6 @@ const view = computed(() => {
     return { ch: ch === '\n' ? '⏎\n' : ch, idx, state: idx === pos.value ? 'cur' : typedStates.value[idx], nl: ch === '\n' }
   })
 })
-function updateInputPos() {
-  const cur = textBox.value?.querySelector('.ch.cur')
-  const input = inputEl.value
-  if (!cur || !input) return
-  // getBoundingClientRect 已计入 textBox 的 scrollTop，直接转换到 outer 坐标
-  const curRect = cur.getBoundingClientRect()
-  const outerEl = input.parentElement
-  if (!outerEl) return
-  const outerRect = outerEl.getBoundingClientRect()
-  input.style.left = (curRect.left - outerRect.left) + 'px'
-  input.style.top = (curRect.top - outerRect.top) + 'px'
-  input.style.width = Math.max(curRect.width, 4) + 'px'
-  input.style.height = Math.max(curRect.height, 4) + 'px'
-}
-
 watch(pos, () => nextTick(() => {
   const cur = textBox.value?.querySelector('.ch.cur')
   const box = textBox.value
@@ -285,10 +269,8 @@ watch(pos, () => nextTick(() => {
   // offsetTop 是相对于容器顶部边框的绝对位置，不受滚动影响，直接计算目标 scrollTop
   // 保持光标在可视区 30% 处，下方始终有 70% 空间预览后续内容
   box.scrollTop = Math.max(0, cur.offsetTop - Math.floor(box.clientHeight * 0.30))
-  // 滚动后再更新 input 位置，确保 getBoundingClientRect 已反映新的 scrollTop
-  updateInputPos()
 }))
-onMounted(() => { reset(); if (props.autoFocus) focus(); nextTick(updateInputPos) })
+onMounted(() => { reset(); if (props.autoFocus) nextTick(focus) })
 const remainSec = computed(() => props.durationSec > 0 ? Math.max(0, props.durationSec - elapsed.value) : null)
 const live = computed(() => stats())
 const nextKey = computed(() => fullTarget.value[pos.value] || '')
@@ -311,6 +293,15 @@ watch(isZh, () => { kbVisible.value = loadKbVisible() })
 watch(kbVisible, v => {
   try { localStorage.setItem(isZh.value ? 'kp_kb_zh' : 'kp_kb_en', v) } catch {}
 })
+
+function toggleKeyboard() {
+  kbVisible.value = !kbVisible.value
+  focus()
+}
+function togglePinyin() {
+  localPinyinVisible.value = !localPinyinVisible.value
+  focus()
+}
 
 const ZH_RE = /[一-龥]/
 const pinyinHints = computed(() => {
@@ -338,18 +329,21 @@ const pinyinHints = computed(() => {
       <div class="stat" v-if="loops"><span class="label">循环</span><span class="val">×{{ loops + 1 }}</span></div>
     </div>
 
-    <!-- 包装层：ghost-input 放在 textarea-wrap 的外部同级，防止 IME 触发内部滚动 -->
+    <!-- 使用固定、可见的原生输入区，避免透明输入框跟随光标移动造成焦点和输入法兼容问题。 -->
+    <label class="input-area" :class="{ 'is-focused': focused }">
+      <span class="input-label">打字输入区 <span class="input-status">{{ finished ? '本次练习已结束' : focused ? '可以直接输入' : '点击输入框继续打字' }}</span></span>
+      <textarea ref="inputEl" class="typing-input" aria-label="打字输入区" rows="2"
+        placeholder="在这里输入，文字会实时标记到下方文稿中"
+        autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" :disabled="finished"
+        @beforeinput="onBeforeInput"
+        @keydown="onKeydown" @input="onInput" @compositionstart="onCompStart" @compositionend="onCompEnd"
+        @focus="focused = true" @blur="focused = false" />
+    </label>
     <div class="textarea-outer">
       <div ref="textBox" v-protect-copy="protectText" class="textarea-wrap" :style="{ fontSize: settings.fontPx + 'px', fontFamily: settings.fontFamily, lineHeight: settings.lineHeight, ...(kbVisible && showKeyboard && !isZh ? { maxHeight: '26vh', minHeight: '80px', paddingBottom: '120px' } : {}) }">
         <span v-for="c in view" :key="c.idx" class="ch" :class="[c.state, { nl: c.nl }]">{{ c.ch }}</span>
         <div v-if="!focused && !finished" class="focus-hint">点击此处开始打字</div>
-        <div v-if="composing && compBuffer" class="ime-buffer">{{ compBuffer }}</div>
       </div>
-      <!-- ghost-input 与 textarea-wrap 同级，覆盖在上方捕获键盘事件，但不在滚动容器内 -->
-      <input ref="inputEl" class="ghost-input" aria-label="打字输入区" autocomplete="off" autocapitalize="off" spellcheck="false"
-        @beforeinput="onBeforeInput"
-        @keydown="onKeydown" @input="onInput" @compositionstart="onCompStart" @compositionend="onCompEnd"
-        @focus="focused = true" @blur="focused = false" />
     </div>
     <Transition name="meaning">
       <div v-if="flash" :key="flash.id" class="meaning-flash">
@@ -366,10 +360,10 @@ const pinyinHints = computed(() => {
             <span class="py-py">{{ h.py }}</span>
           </span>
         </div>
-        <button class="py-close" @click.stop="localPinyinVisible = false" title="隐藏拼音">×</button>
+        <button class="py-close" @click.stop="togglePinyin" title="隐藏拼音">×</button>
       </div>
       <div v-else class="py-reopen-bar">
-        <button class="py-reopen-btn" @click.stop="localPinyinVisible = true">拼音提示 ∨</button>
+        <button class="py-reopen-btn" @click.stop="togglePinyin">拼音提示 ∨</button>
       </div>
     </template>
 
@@ -377,7 +371,7 @@ const pinyinHints = computed(() => {
     <template v-if="showKeyboard && !isZh">
       <div class="kb-bar">
         <div class="kb-spacer" />
-        <button class="kb-toggle" @click.stop="kbVisible = !kbVisible">
+        <button class="kb-toggle" @click.stop="toggleKeyboard">
           {{ kbVisible ? '收起键盘 ∧' : '展开键盘 ∨' }}
         </button>
       </div>
@@ -409,13 +403,19 @@ const pinyinHints = computed(() => {
 @keyframes blink { 50% { filter: brightness(1.4); } }
 @keyframes shake { 25% { transform: translateX(-2px); } 75% { transform: translateX(2px); } }
 .textarea-outer { position: relative; }
-/* ghost-input 跟随光标字符位置，让输入法候选框出现在正确位置 */
-.ghost-input { position: absolute; opacity: 0; left: 0; top: 0; width: 4px; height: 24px; border: none; z-index: 1; user-select: text; -webkit-user-select: text; }
+.input-area { display: block; margin-bottom: 12px; }
+.input-label { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 6px; font-weight: 600; }
+.input-status { font-size: 12px; font-weight: 400; opacity: .65; }
+.is-focused .input-status { color: var(--kp-primary, #4F46E5); opacity: 1; }
+.typing-input { display: block; box-sizing: border-box; width: 100%; min-height: 72px; resize: vertical;
+  padding: 10px 14px; border: 2px solid rgba(127,127,127,.3); border-radius: 10px;
+  font: inherit; font-size: 18px; line-height: 1.5; color: inherit; background: rgba(255,255,255,.9);
+  caret-color: var(--kp-primary, #4F46E5); user-select: text; -webkit-user-select: text; }
+.typing-input:focus { outline: 2px solid var(--kp-primary, #4F46E5); outline-offset: 1px; }
+.dark .typing-input { background: rgba(0,0,0,.35); }
 .focus-hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   background: rgba(127,127,127,.25); backdrop-filter: blur(2px); border-radius: 12px;
   font-size: 16px; font-weight: 600; pointer-events: none; z-index: 2; }
-.ime-buffer { position: absolute; bottom: -34px; left: 12px; padding: 2px 10px; border-radius: 6px;
-  background: var(--kp-primary, #4F46E5); color: #fff; font-size: 14px; }
 .meaning-flash { position: sticky; bottom: 8px; margin: 10px auto 0; width: fit-content;
   padding: 6px 18px; border-radius: 20px; font-size: 18px;
   background: linear-gradient(90deg, var(--kp-primary, #4F46E5), var(--kp-secondary, #7C3AED));

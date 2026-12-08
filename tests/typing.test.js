@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
+import { nextTick } from 'vue'
 import TypingEngine from '../src/components/TypingEngine.vue'
 
 vi.mock('../src/lib/sound', () => ({ playKey: vi.fn() }))
@@ -8,9 +9,9 @@ vi.mock('../src/lib/supabase', () => ({ supabase: {} }))
 
 let wrapper
 beforeEach(() => { vi.useFakeTimers(); localStorage.clear() })
-afterEach(() => { wrapper?.unmount(); vi.useRealTimers() })
+afterEach(() => { wrapper?.unmount(); document.body.replaceChildren(); vi.useRealTimers() })
 function engine(props = {}) {
-  wrapper = mount(TypingEngine, { props: { text: '你好世界abc', durationSec: 60, showKeyboard: false, ...props }, global: { plugins: [createPinia()] } })
+  wrapper = mount(TypingEngine, { attachTo: document.body, props: { text: '你好世界abc', durationSec: 60, showKeyboard: false, ...props }, global: { plugins: [createPinia()] } })
   return wrapper.vm.$.setupState
 }
 // jsdom 的事件没有 isTrusted；以原生浏览器相同的字段调用真实组件处理器。
@@ -21,6 +22,35 @@ function input(vm, value, extra = {}) {
 }
 
 describe('任务计时和输入', () => {
+  it.each([
+    { text: 'abcdef', selector: '.kb-toggle' },
+    { text: '你好世界', selector: '.py-close', reopen: '.py-reopen-btn' },
+  ])('切换提示控件后输入焦点回到原生输入区：$text', async ({ text, selector, reopen }) => {
+    engine({ text, showKeyboard: true })
+    await nextTick()
+    const field = wrapper.get('textarea[aria-label="打字输入区"]')
+    expect(document.activeElement).toBe(field.element)
+    const button = wrapper.get(selector)
+    // 模拟浏览器点击按钮时先转移焦点，再执行 click 的顺序。
+    button.element.focus()
+    expect(document.activeElement).toBe(button.element)
+    await button.trigger('click')
+    expect(document.activeElement).toBe(field.element)
+    const second = wrapper.get(reopen || selector)
+    second.element.focus()
+    await second.trigger('click')
+    expect(document.activeElement).toBe(field.element)
+  })
+  it('失焦后点击文稿可恢复输入，Tab可正常离开输入区', async () => {
+    const vm = engine({ autoFocus: false })
+    const field = wrapper.get('textarea')
+    await wrapper.get('.textarea-wrap').trigger('click')
+    expect(document.activeElement).toBe(field.element)
+    const tab = { key: 'Tab', isTrusted: true, preventDefault: vi.fn() }
+    vm.onKeydown(tab)
+    expect(tab.preventDefault).not.toHaveBeenCalled()
+    expect(wrapper.vm.stats().typedChars).toBe(0)
+  })
   it.each([false, true])('自由练习/任务均接受超过32字的中文整句：任务=%s', preventPaste => {
     const sentence = '中文整句录入应该符合平常的输入习惯，长句中也可以包含逗号、句号和省略号……无需刻意分成短词。'
     const vm = engine({ preventPaste, text: sentence, loop: false })
