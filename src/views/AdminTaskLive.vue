@@ -5,9 +5,6 @@ import { useRoute, useRouter } from 'vue-router'
 import { NButton, NSpin, NEmpty } from 'naive-ui'
 import { supabase } from '../lib/supabase'
 import { avatarUrl } from '../lib/avatar'
-import { fetchAllRows } from '../lib/pagination'
-import { acceptProgress, liveStudent, selectTaskRecord } from '../lib/taskLive'
-import { APP_RELEASE, TASK_LIVE_PROTOCOL } from '../lib/version'
 
 const route = useRoute()
 const router = useRouter()
@@ -16,14 +13,13 @@ const taskId = route.params.id
 const loading = ref(true)
 const task = ref(null)
 const textLen = ref(0)
+const board = ref(null)
 const now = ref(Date.now())
 // sid -> { name, avatar, cpm, wpm, accuracy, errors, chars, done, lastTs, started }
 const students = ref({})
 
 let channel = null
 let clock = null
-let recordPoll = null
-let refreshing = false
 
 onMounted(async () => {
   try {
@@ -40,51 +36,41 @@ onMounted(async () => {
         students.value[u.id] = { name: u.name, avatar: u.avatar, cpm: 0, wpm: 0, accuracy: 0, errors: 0, chars: 0, done: false, lastTs: 0, started: false }
       }
     }
-    await refreshRecords()
+    // 已有提交（中途打开大屏也能看到完成者成绩）
+    const { data: recs } = await supabase.from('task_records').select('student_id, cpm, wpm, accuracy, errors').eq('task_id', taskId).order('submitted_at')
+    for (const r of recs || []) {
+      const s = students.value[r.student_id]
+      if (!s) continue
+      if (Number(r.cpm) >= s.cpm) Object.assign(s, { cpm: Math.round(r.cpm), wpm: Math.round(r.wpm), accuracy: Number(r.accuracy), errors: r.errors })
+      s.done = true; s.started = true
+    }
 
     channel = supabase.channel(`task-live-${taskId}`)
     channel.on('broadcast', { event: 'progress' }, ({ payload: p }) => {
-      const s = p && Object.prototype.hasOwnProperty.call(students.value, p.sid) ? students.value[p.sid] : null
-      if (s && p.protocol !== TASK_LIVE_PROTOCOL) { s.needsRefresh = true; return }
-      // 只接收任务名单中的学生，名字和头像以数据库为准。
-      if (!acceptProgress(s, p)) return
-      s.savedAttempt = false
-      if (p.state === 'saved') refreshRecords()
+      const s = students.value[p.sid] || (students.value[p.sid] = { name: p.name, avatar: p.avatar, done: false })
+      // 完成后保留最终成绩，不被后续重练的实时数据立即覆盖名次（重练仍显示进行中状态）
+      Object.assign(s, {
+        name: p.name, avatar: p.avatar, cpm: Math.round(p.cpm), wpm: Math.round(p.wpm),
+        accuracy: p.accuracy, errors: p.errors, chars: p.chars,
+        done: p.done || s.done, lastTs: Date.now(), started: true,
+        typing: !p.done,
+      })
     })
     channel.subscribe()
-    recordPoll = setInterval(refreshRecords, 10000)
     clock = setInterval(() => { now.value = Date.now() }, 1500)
   } finally { loading.value = false }
 })
 
-async function refreshRecords() {
-  if (refreshing) return
-  refreshing = true
-  try {
-    const recs = await fetchAllRows(() => supabase.from('task_records')
-      .select('id, student_id, cpm, wpm, accuracy, errors, submitted_at').eq('task_id', taskId)
-      .order('submitted_at').order('id'))
-    for (const s of Object.values(students.value)) { s.record = null; s.savedAttempt = false }
-    for (const r of recs) {
-      const s = students.value[r.student_id]
-      if (!s) continue
-      s.record = selectTaskRecord(s.record, r, task.value?.score_rule)
-      if (r.id === s.attemptId) s.savedAttempt = true
-    }
-  } catch { /* 读取失败保留上一轮已确认的成绩，下一轮重试 */ }
-  finally { refreshing = false }
-}
-
 onBeforeUnmount(() => {
   if (channel) supabase.removeChannel(channel)
   clearInterval(clock)
-  clearInterval(recordPoll)
 })
 
 const sorted = computed(() => {
   void now.value
   const arr = Object.entries(students.value).map(([sid, s]) => ({
-    sid, ...liveStudent(s, now.value, task.value?.duration_sec),
+    sid, ...s,
+    idle: s.typing && s.lastTs && Date.now() - s.lastTs > 8000,
     pct: textLen.value ? Math.min(100, Math.round((s.chars || 0) / textLen.value * 100)) : 0,
   }))
   // 已开始的按速度降序；未开始的排最后
@@ -93,7 +79,6 @@ const sorted = computed(() => {
 })
 const startedCount = computed(() => sorted.value.filter(s => s.started).length)
 const doneCount = computed(() => sorted.value.filter(s => s.done).length)
-const outdatedCount = computed(() => sorted.value.filter(s => s.needsRefresh).length)
 
 const boardEl = ref(null)
 function fullscreen() {
@@ -110,8 +95,7 @@ const medal = i => ['🥇', '🥈', '🥉'][i] || (i + 1)
         <div>
           <h1>📺 {{ task?.title || '任务实时大屏' }}</h1>
           <p class="sub">{{ task?.texts?.title }} ｜ {{ Math.round((task?.duration_sec || 0) / 60) }} 分钟 ｜
-            已参与 {{ startedCount }}/{{ sorted.length }} 人 · 已完成 {{ doneCount }} 人 · 版本 {{ APP_RELEASE }}</p>
-          <p v-if="outdatedCount" style="color: #fbbf24">{{ outdatedCount }} 名学生仍在使用旧版本，请刷新学生页面；旧版实时数据不参与排名。</p>
+            已参与 {{ startedCount }}/{{ sorted.length }} 人 · 已完成 {{ doneCount }} 人</p>
         </div>
         <div class="lb-actions">
           <n-button size="small" @click="fullscreen">⛶ 全屏</n-button>
@@ -129,10 +113,7 @@ const medal = i => ['🥇', '🥈', '🥉'][i] || (i + 1)
           <div class="c-name">{{ s.name }}</div>
           <div class="c-cpm"><b>{{ s.cpm || 0 }}</b><small>CPM</small></div>
           <div class="c-status">
-            <span v-if="s.needsRefresh" class="st orange">⚠ 请刷新学生页面</span>
-            <span v-else-if="s.saveFailed" class="st orange">⚠ 提交失败，待重试</span>
-            <span v-else-if="s.pending" class="st orange">正在保存…</span>
-            <span v-else-if="!s.started && !s.done" class="st gray">未输入</span>
+            <span v-if="!s.started" class="st gray">未开始</span>
             <span v-else-if="s.done && !s.typing" class="st green">✅ 已完成</span>
             <span v-else-if="s.idle" class="st orange">⏸ 暂停中</span>
             <span v-else class="st blue typing-dot">⌨️ 输入中</span>

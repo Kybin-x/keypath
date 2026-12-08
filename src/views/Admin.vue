@@ -13,7 +13,6 @@ import { GAME_WORDS, EN_MEANINGS } from '../data/texts'
 import { clearGameWordsCache } from '../lib/gameWords'
 import { parseXlsxRows } from '../lib/zip'
 import { localDay } from '../lib/records'
-import { fetchAllRows } from '../lib/pagination'
 
 const message = useMessage()
 const user = useUserStore()
@@ -40,8 +39,8 @@ async function loadAll() {
       supabase.from('users').select('id, student_no, name, role, created_at').in('role', ['teacher', 'super']).order('created_at'),
       supabase.from('texts').select('*').order('created_at'),
       supabase.from('tasks').select('*').order('created_at', { ascending: false }),
-      fetchAllRows(() => supabase.from('task_students').select('task_id, student_id').order('task_id').order('student_id')),
-      fetchAllRows(() => supabase.from('task_records').select('*').order('submitted_at').order('id')),
+      supabase.from('task_students').select('task_id, student_id'),
+      supabase.from('task_records').select('*'),
       supabase.from('checkins').select('user_id, practice_sec').eq('day', today),
       supabase.from('achievements').select('*').order('sort'),
       supabase.from('practice_logs').select('user_id, kind, cpm, accuracy, created_at').eq('kind', 'practice').limit(5000),
@@ -49,11 +48,10 @@ async function loadAll() {
     classes.value = c.data || []; students.value = s.data || []
     teachers.value = te.data || []
     texts.value = t.data || []; tasks.value = k.data || []
-    taskStudents.value = ts
-    records.value = r; checkinsToday.value = ci.data || []
+    taskStudents.value = ts.data || []
+    records.value = r.data || []; checkinsToday.value = ci.data || []
     achievements.value = a.data || []; logs.value = l.data || []
-  } catch (e) { message.error('加载教学数据失败：' + e.message) }
-  finally { loading.value = false }
+  } finally { loading.value = false }
 }
 onMounted(() => { loadAll(); loadGameWordsConfig() })
 
@@ -573,15 +571,6 @@ function bulkExportCsv() {
 
 // ---- 成绩查询与导出 ----
 const viewTask = ref(null)
-async function openTaskScores(t) {
-  loading.value = true
-  try {
-    const rows = await fetchAllRows(() => supabase.from('task_records').select('*').eq('task_id', t.id).order('submitted_at').order('id'))
-    records.value = [...records.value.filter(r => r.task_id !== t.id), ...rows]
-    viewTask.value = t
-  } catch (e) { message.error('加载成绩失败：' + e.message) }
-  finally { loading.value = false }
-}
 const taskDetailRecs = computed(() => {
   if (!viewTask.value) return []
   const rule = viewTask.value.score_rule
@@ -878,7 +867,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
               </n-space>
               <n-space size="small">
                 <n-button v-if="t.status === 'open' || t.status === 'closed'" size="tiny" type="info" @click="$router.push(`/admin/live/${t.id}`)">📺 实时大屏</n-button>
-                <n-button size="tiny" @click="openTaskScores(t)">查看成绩</n-button>
+                <n-button size="tiny" @click="viewTask = t">查看成绩</n-button>
                 <n-button size="tiny" @click="exportTaskAllCsv(t)">导出成绩</n-button>
                 <n-button size="tiny" @click="editTask(t)">编辑</n-button>
                 <n-button v-if="t.status === 'open'" size="tiny" @click="setTaskStatus(t, 'closed')">截止</n-button>

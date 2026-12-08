@@ -33,32 +33,19 @@ export async function saveLog({ kind = 'practice', game = '', textId = null, res
   return { saved: true, unlocked }
 }
 
-export async function saveTaskRecord(taskId, result, lang = '', { id = crypto.randomUUID(), studentId } = {}) {
+export async function saveTaskRecord(taskId, result, lang = '') {
   const u = useUserStore()
-  if (!u.isLogin || (studentId && studentId !== u.user.id)) throw new Error('登录状态已变化，请用原学生账号重新登录后提交')
-  for (const key of ['cpm', 'wpm', 'accuracy', 'activeSec', 'durationSec', 'errors']) {
-    if (!Number.isFinite(result[key]) || result[key] < 0) throw new Error('成绩数据无效，请重新练习')
-  }
+  if (!u.isLogin) return { unlocked: [] }
+  // CPM 上限 600（10字/秒），异常高分（如任务被强制关闭时 activeSec 极小）不入库
   const cpm = Math.min(result.cpm || 0, 600)
   const wpm = Math.min(result.wpm || 0, 200)
-  const row = {
-    id, task_id: taskId, student_id: u.user.id, lang,
+  await supabase.from('task_records').insert({
+    task_id: taskId, student_id: u.user.id, lang,
     cpm, wpm, accuracy: result.accuracy,
     duration_sec: result.activeSec, total_sec: result.durationSec, errors: result.errors,
-  }
-  let { data, error } = await supabase.from('task_records').insert(row).select().single()
-  // 响应丢失后重试同一条记录：只读回已保存结果，不能再插一份或覆盖原成绩。
-  if (error?.code === '23505') {
-    const existing = await supabase.from('task_records').select('*').eq('id', id)
-      .eq('task_id', taskId).eq('student_id', u.user.id).single()
-    data = existing.data; error = existing.error
-  }
-  if (error) throw error
-  if (!data) throw new Error('未收到成绩保存确认，请重试提交')
-  let unlocked = []
-  try { unlocked = await evaluateAchievements({ kind: 'task', result, taskId, lang }) }
-  catch { /* 附属成就服务失败不能把已经入库的成绩标记为失败 */ }
-  return { saved: true, record: data, unlocked }
+  })
+  const unlocked = await evaluateAchievements({ kind: 'task', result, taskId, lang })
+  return { unlocked }
 }
 
 let _defs = null

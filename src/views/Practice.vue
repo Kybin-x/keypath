@@ -353,8 +353,7 @@ const DIFF = ['', '初级', '中级', '高级']
     </template>
 
     <!-- 自定义文稿弹窗 -->
-    <n-modal v-model:show="showCustom" preset="card" title="新建自定义文稿" style="max-width: 560px"
-      @after-leave="phase === 'typing' && engine?.focus()">
+    <n-modal v-model:show="showCustom" preset="card" title="新建自定义文稿" style="max-width: 560px">
       <n-space vertical>
         <n-input v-model:value="customTitle" placeholder="文稿标题" />
         <n-radio-group v-model:value="customLang" size="small">
