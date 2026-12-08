@@ -21,19 +21,65 @@ function input(vm, value, extra = {}) {
 }
 
 describe('任务计时和输入', () => {
-  it('课堂模式拒绝可信的批量填入和输入法长文本快捷上屏', () => {
-    const vm = engine({ strictInput: true, text: '你'.repeat(100) })
-    input(vm, '你'.repeat(100))
-    expect(wrapper.vm.stats().correctChars).toBe(0)
+  it.each([false, true])('自由练习/任务均接受超过32字的中文整句：任务=%s', preventPaste => {
+    const sentence = '中文整句录入应该符合平常的输入习惯，长句中也可以包含逗号、句号和省略号……无需刻意分成短词。'
+    const vm = engine({ preventPaste, text: sentence, loop: false })
     vm.onCompStart({ isTrusted: true })
-    vm.onCompEnd({ isTrusted: true, target: { value: '你'.repeat(100) } })
-    expect(wrapper.vm.stats().correctChars).toBe(0)
-    expect(vm.inputWarning).toContain('32')
+    vi.advanceTimersByTime(10000)
+    input(vm, 'zhongwen', { inputType: 'insertCompositionText', isComposing: true })
+    vm.onCompEnd({ isTrusted: true, data: sentence, target: { value: sentence } })
+    expect(wrapper.emitted('finish')[0][0]).toMatchObject({ correctChars: sentence.length, errors: 0, accuracy: 100 })
+  })
+  it.each(['insertText', 'insertReplacementText'])('标点、成对括号和输入法替换事件正常计数：%s', inputType => {
+    const punctuation = '，。！？；：“”‘’（）【】《》……——,.!?()[]{}'
+    const vm = engine({ preventPaste: true, text: punctuation, loop: false })
+    const event = { isTrusted: true, inputType, preventDefault: vi.fn() }
+    vm.onBeforeInput(event)
+    expect(event.preventDefault).not.toHaveBeenCalled()
+    input(vm, punctuation, { inputType })
+    expect(wrapper.emitted('finish')[0][0]).toMatchObject({ correctChars: punctuation.length, errors: 0 })
+  })
+  it('输入法确认后补发input不重复计分，下一次正常输入不丢字', () => {
+    const vm = engine({ text: '你好你好', loop: false })
     vm.onCompStart({ isTrusted: true })
-    vm.onCompEnd({ isTrusted: true, target: { value: '你你' } })
+    vm.onCompEnd({ isTrusted: true, data: '你好', target: { value: '你好' } })
+    input(vm, '你好', { inputType: 'insertFromComposition', data: '你好' })
     expect(wrapper.vm.stats().correctChars).toBe(2)
+    vm.onKeydown({ key: 'n', isTrusted: true })
+    input(vm, '你好')
+    expect(wrapper.emitted('finish')[0][0].correctChars).toBe(4)
+  })
+  it('取消输入不把拼音计入正文，缺少compositionstart的已确认文字仍可输入', () => {
+    const vm = engine()
+    vm.onCompStart({ isTrusted: true })
+    vm.onCompEnd({ isTrusted: true, data: '', target: { value: 'nihao' } })
+    expect(wrapper.vm.stats().typedChars).toBe(0)
+    vm.onCompEnd({ isTrusted: true, data: '你好', target: { value: '' } })
+    expect(wrapper.vm.stats().correctChars).toBe(2)
+  })
+  it('输入法确认键和退格不被当成正文换行或删字', () => {
+    const vm = engine()
     input(vm, '你')
-    expect(wrapper.vm.stats().correctChars).toBe(3)
+    for (const key of ['Enter', 'Backspace']) {
+      const event = { isTrusted: true, key, keyCode: 229, isComposing: true, repeat: true, preventDefault: vi.fn() }
+      vm.onKeydown(event)
+      expect(event.preventDefault).not.toHaveBeenCalled()
+    }
+    expect(wrapper.vm.stats()).toMatchObject({ correctChars: 1, errors: 0 })
+  })
+  it('整句跨越短文循环边界不丢字', () => {
+    const vm = engine({ text: '你好', loop: true })
+    vm.onCompStart({ isTrusted: true })
+    vm.onCompEnd({ isTrusted: true, data: '你好你好你', target: { value: '你好你好你' } })
+    expect(wrapper.vm.stats()).toMatchObject({ correctChars: 5, errors: 0, loops: 2 })
+  })
+  it('自由练习允许粘贴和替换文字，任务仍拒绝明确的剪贴板输入', () => {
+    const vm = engine()
+    const event = { isTrusted: true, inputType: 'insertFromPaste', preventDefault: vi.fn() }
+    vm.onBeforeInput(event)
+    expect(event.preventDefault).not.toHaveBeenCalled()
+    input(vm, '你好', { inputType: 'insertFromPaste' })
+    expect(wrapper.vm.stats().correctChars).toBe(2)
   })
   it('未输入也会到时提交零分，且只结束一次', () => {
     engine({ autoStart: true, durationSec: 3 })
@@ -49,8 +95,8 @@ describe('任务计时和输入', () => {
     vi.advanceTimersByTime(10000)
     expect(wrapper.emitted('progress').at(-1)[0]).toMatchObject({ cpm: 12, correctChars: 2, durationSec: 10 })
   })
-  it('拦截粘贴、拖放和脚本输入，不产生计数', () => {
-    const vm = engine()
+  it('任务拦截明确的粘贴、拖放和脚本输入，不产生计数', () => {
+    const vm = engine({ preventPaste: true })
     input(vm, '你好世界', { inputType: 'insertFromPaste' })
     input(vm, '你好世界', { inputType: 'insertFromDrop' })
     input(vm, '你好世界', { isTrusted: false })
@@ -96,11 +142,12 @@ describe('任务计时和输入', () => {
     vi.advanceTimersByTime(200)
     expect(wrapper.emitted('finish')[0][0]).toMatchObject({ durationSec: 20.2, cpm: 6 })
   })
-  it('按住按键重复输入不能继续刷字', () => {
-    const vm = engine({ autoStart: true })
-    const event = { key: 'a', repeat: true, isTrusted: true, preventDefault: vi.fn() }
+  it('长按退格正常删除，不会被反作弊限制阻止', () => {
+    const vm = engine()
+    input(vm, '你好')
+    const event = { key: 'Backspace', repeat: true, isTrusted: true, preventDefault: vi.fn() }
     vm.onKeydown(event)
-    expect(event.preventDefault).toHaveBeenCalled()
+    vm.onKeydown(event)
     expect(wrapper.vm.stats().typedChars).toBe(0)
   })
 })

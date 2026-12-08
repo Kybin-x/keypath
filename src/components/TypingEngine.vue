@@ -6,6 +6,7 @@ import { playKey } from '../lib/sound'
 import KeyboardView from './KeyboardView.vue'
 import { pinyin } from 'pinyin-pro'
 import { typingSpeed } from '../lib/typingStats'
+import { vProtectCopy } from '../lib/protectCopy'
 
 const props = defineProps({
   text: { type: String, required: true },
@@ -15,7 +16,8 @@ const props = defineProps({
   showPinyin: { type: Boolean, default: true },
   autoFocus: { type: Boolean, default: true },
   autoStart: { type: Boolean, default: false }, // 任务从点击开始起计时，未输入也正常结束
-  strictInput: { type: Boolean, default: false }, // 课堂任务禁止非组合输入批量上屏
+  preventPaste: { type: Boolean, default: false }, // 只拦截课堂任务的明确粘贴/拖入，不限制输入法
+  protectText: { type: Boolean, default: false },
   meanings: { type: Object, default: null }, // {word: 中文释义}，打完单词后浮现
 })
 const emit = defineEmits(['finish', 'progress'])
@@ -36,11 +38,17 @@ const errorKeys = ref({})
 const composing = ref(false)
 const compBuffer = ref('')
 const focused = ref(false)
-const inputWarning = ref('')
 
 let timer = null
 let lastKeyTs = 0
 let startTs = 0
+let compositionCommit = null
+let compositionCommitTimer = null
+
+function clearCompositionCommit() {
+  compositionCommit = null
+  clearTimeout(compositionCommitTimer)
+}
 
 const baseText = computed(() => props.text.replace(/\r\n/g, '\n').replace(/\s+$/g, ''))
 const fullTarget = ref('')
@@ -51,7 +59,7 @@ function reset() {
   errorsTotal.value = 0; correctTotal.value = 0; typedTotal.value = 0
   loops.value = 0; elapsed.value = 0; activeSec.value = 0
   errorKeys.value = {}; compBuffer.value = ''; composing.value = false
-  inputWarning.value = ''
+  clearCompositionCommit()
   lastKeyTs = 0; startTs = 0
   fullTarget.value = baseText.value
   clearInterval(timer); timer = null
@@ -59,7 +67,7 @@ function reset() {
   if (props.autoStart) startTimer()
 }
 watch(baseText, reset)
-onBeforeUnmount(() => { clearInterval(timer); clearTimeout(flashTimer) })
+onBeforeUnmount(() => { clearInterval(timer); clearTimeout(flashTimer); clearCompositionCommit() })
 
 function focus() { inputEl.value?.focus() }
 
@@ -132,24 +140,27 @@ function noteApplyChars(chars) {
     playKey(settings.sound, ok)
     pos.value++
     if (ok && /[\s\n]/.test(ch)) checkWordMeaning(pos.value - 1)
-  }
-  // 循环：到达末尾
-  if (pos.value >= fullTarget.value.length) {
-    checkWordMeaning(pos.value)
-    if (props.loop && props.durationSec > 0) {
-      loops.value++
-      fullTarget.value += '\n' + baseText.value
-      pos.value++ // 静默跳过 '\n' 分隔符，不计入统计，避免下一个字符误判为错误
-    } else {
-      finish()
+    // 一次中文长句可能跨过循环边界，不能丢掉后半句。
+    if (pos.value >= fullTarget.value.length) {
+      checkWordMeaning(pos.value)
+      if (props.loop && props.durationSec > 0) {
+        loops.value++
+        fullTarget.value += '\n' + baseText.value
+        pos.value++ // 跳过循环分隔符，不计分
+      } else {
+        finish()
+        break
+      }
     }
   }
 }
 
 function onKeydown(e) {
   if (finished.value || !e.isTrusted) return
-  if (e.repeat) { e.preventDefault(); return }
-  if (!composing.value && !e.ctrlKey && !e.metaKey && (e.key.length === 1 || e.key === 'Enter')) startTimer()
+  clearCompositionCommit()
+  // 某些输入法先发 keydown(229)，再发 compositionstart；回车选词/退格改拼音交给输入法。
+  if (composing.value || e.isComposing || e.keyCode === 229) { startTimer(); return }
+  if (!e.ctrlKey && !e.metaKey && (e.key.length === 1 || e.key === 'Enter')) startTimer()
   updateElapsed()
   if (started.value && props.durationSec > 0 && elapsed.value >= props.durationSec) { finish(); return }
   if (e.key === 'Backspace' && !composing.value) {
@@ -171,44 +182,48 @@ function onKeydown(e) {
   if (e.key === 'Tab') { e.preventDefault(); return }
 }
 
-// IME 自动括号补全过滤：macOS 中文输入法"自动配对括号"开启时，
-// 输入 ( 会提交 （） 两个字符，这里只保留第一个（用户实际输入的那个）
-const BRACKET_PAIRS = { '(': ')', '（': '）', '[': ']', '【': '】', '{': '}', '｛': '｝' }
-function stripAutoPair(v) {
-  if (v.length === 2 && BRACKET_PAIRS[v[0]] === v[1]) return v[0]
-  return v
+function isBlockedTransfer(e) {
+  return props.preventPaste && /^(insertFromPaste|insertFromDrop)/.test(e.inputType || '')
+}
+function onTransfer(e) {
+  if (props.preventPaste) e.preventDefault()
 }
 
 function onInput(e) {
-  if (!e.isTrusted || /paste|drop|replacement|history/i.test(e.inputType || '')) {
+  if (!e.isTrusted || isBlockedTransfer(e)) {
     e.target.value = ''; return
   }
-  if (composing.value) { compBuffer.value = e.target.value; return }
-  const v = stripAutoPair(e.target.value)
-  if (props.strictInput && Array.from(v).length > 1) {
-    inputWarning.value = '任务中不接受批量填入，请逐字输入；中文请使用输入法正常选词。'
-  } else if (v) { inputWarning.value = ''; consume(v) }
+  if (composing.value || e.isComposing) { compBuffer.value = e.target.value; return }
+  const v = e.target.value
+  // 浏览器可能在 compositionend 后再发送同一次提交的 input，不能重复计分。
+  const duplicate = compositionCommit !== null && (v === compositionCommit || (!v && e.data === compositionCommit))
+  clearCompositionCommit()
+  if (v && !duplicate) consume(v)
   e.target.value = ''
 }
 function onCompStart(e) {
   if (!e.isTrusted || finished.value) return
+  clearCompositionCommit()
   startTimer()
   composing.value = true
 }
 function onCompEnd(e) {
-  if (!e.isTrusted || !composing.value) { e.target.value = ''; return }
+  if (!e.isTrusted) { e.target.value = ''; return }
   composing.value = false
-  const v = e.target.value
+  // data 是已确认的文字；取消输入时是空串，不能把尚未确认的拼音当作正文。
+  const v = typeof e.data === 'string' ? e.data : e.target.value
   e.target.value = ''
   compBuffer.value = ''
-  // 输入法剪贴板、快捷短语也可能产生可信的 compositionend，不能只拦截 paste。
-  if (props.strictInput && Array.from(v).length > 32) {
-    inputWarning.value = '一次上屏超过 32 字，请分词或分句正常输入；本次批量文本未计分。'
-  } else if (v) { inputWarning.value = ''; consume(stripAutoPair(v)) }
+  clearCompositionCommit()
+  if (v) {
+    consume(v)
+    compositionCommit = v
+    compositionCommitTimer = setTimeout(clearCompositionCommit, 0)
+  }
 }
 
 function onBeforeInput(e) {
-  if (!e.isTrusted || /paste|drop|replacement|history/i.test(e.inputType || '')) e.preventDefault()
+  if (!e.isTrusted || isBlockedTransfer(e)) e.preventDefault()
 }
 
 function stats() {
@@ -312,8 +327,7 @@ const pinyinHints = computed(() => {
 </script>
 
 <template>
-  <div class="engine" :class="{ dark: settings.isDark }" @click="focus" @paste.prevent @drop.prevent @dragover.prevent>
-    <p v-if="inputWarning" role="alert" style="color: #b45309">{{ inputWarning }}</p>
+  <div class="engine" :class="{ dark: settings.isDark }" @click="focus" @paste="onTransfer" @drop="onTransfer" @dragover="onTransfer">
     <div class="statbar">
       <div class="stat" v-if="remainSec !== null"><span class="label">剩余时间</span><span class="val time">{{ fmtTime(remainSec) }}</span></div>
       <div class="stat" v-else><span class="label">用时</span><span class="val time">{{ fmtTime(elapsed) }}</span></div>
@@ -326,14 +340,14 @@ const pinyinHints = computed(() => {
 
     <!-- 包装层：ghost-input 放在 textarea-wrap 的外部同级，防止 IME 触发内部滚动 -->
     <div class="textarea-outer">
-      <div ref="textBox" class="textarea-wrap" :style="{ fontSize: settings.fontPx + 'px', fontFamily: settings.fontFamily, lineHeight: settings.lineHeight, ...(kbVisible && showKeyboard && !isZh ? { maxHeight: '26vh', minHeight: '80px', paddingBottom: '120px' } : {}) }">
+      <div ref="textBox" v-protect-copy="protectText" class="textarea-wrap" :style="{ fontSize: settings.fontPx + 'px', fontFamily: settings.fontFamily, lineHeight: settings.lineHeight, ...(kbVisible && showKeyboard && !isZh ? { maxHeight: '26vh', minHeight: '80px', paddingBottom: '120px' } : {}) }">
         <span v-for="c in view" :key="c.idx" class="ch" :class="[c.state, { nl: c.nl }]">{{ c.ch }}</span>
         <div v-if="!focused && !finished" class="focus-hint">点击此处开始打字</div>
         <div v-if="composing && compBuffer" class="ime-buffer">{{ compBuffer }}</div>
       </div>
       <!-- ghost-input 与 textarea-wrap 同级，覆盖在上方捕获键盘事件，但不在滚动容器内 -->
-      <input ref="inputEl" class="ghost-input" autocomplete="off" autocapitalize="off" spellcheck="false"
-        @paste.prevent @drop.prevent @beforeinput="onBeforeInput"
+      <input ref="inputEl" class="ghost-input" aria-label="打字输入区" autocomplete="off" autocapitalize="off" spellcheck="false"
+        @beforeinput="onBeforeInput"
         @keydown="onKeydown" @input="onInput" @compositionstart="onCompStart" @compositionend="onCompEnd"
         @focus="focused = true" @blur="focused = false" />
     </div>
@@ -396,7 +410,7 @@ const pinyinHints = computed(() => {
 @keyframes shake { 25% { transform: translateX(-2px); } 75% { transform: translateX(2px); } }
 .textarea-outer { position: relative; }
 /* ghost-input 跟随光标字符位置，让输入法候选框出现在正确位置 */
-.ghost-input { position: absolute; opacity: 0; left: 0; top: 0; width: 4px; height: 24px; border: none; z-index: 1; pointer-events: none; }
+.ghost-input { position: absolute; opacity: 0; left: 0; top: 0; width: 4px; height: 24px; border: none; z-index: 1; user-select: text; -webkit-user-select: text; }
 .focus-hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   background: rgba(127,127,127,.25); backdrop-filter: blur(2px); border-radius: 12px;
   font-size: 16px; font-weight: 600; pointer-events: none; z-index: 2; }

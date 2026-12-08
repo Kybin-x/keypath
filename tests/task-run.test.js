@@ -38,10 +38,23 @@ beforeEach(() => {
 })
 afterEach(() => wrapper?.unmount())
 async function mountTask() {
-  wrapper = shallowMount(TaskRun, { global: { renderStubDefaultSlot: true } })
+  wrapper = shallowMount(TaskRun, { global: {
+    renderStubDefaultSlot: true,
+    stubs: { TypingEngine: { name: 'TypingEngine', props: TypingEngine.props, template: '<div />', methods: { stats: () => result } } },
+  } })
   await flushPromises()
   return wrapper.vm.$.setupState
 }
+it('进入任务的文稿预览不能复制，练习使用正常输入规则', async () => {
+  const vm = await mountTask()
+  const passage = wrapper.find('.task-passage')
+  const copy = new Event('copy', { cancelable: true, bubbles: true })
+  passage.element.dispatchEvent(copy)
+  expect(copy.defaultPrevented).toBe(true)
+  expect(passage.element.style.userSelect).toBe('none')
+  vm.startAttempt(); await flushPromises()
+  expect(wrapper.findComponent(TypingEngine).props()).toMatchObject({ preventPaste: true, protectText: true })
+})
 it('写入失败显示未保存并保留备份；重试沿用同一ID，成功后才广播完成', async () => {
   mocks.save.mockRejectedValueOnce(new Error('网络断开')).mockResolvedValueOnce({ unlocked: [], record: { id: 'record', cpm: 10 } })
   const vm = await mountTask()

@@ -9,6 +9,7 @@ import { saveTaskRecord } from '../lib/records'
 import TypingEngine from '../components/TypingEngine.vue'
 import ResultCard from '../components/ResultCard.vue'
 import { TASK_LIVE_PROTOCOL } from '../lib/version'
+import { vProtectCopy } from '../lib/protectCopy'
 
 const route = useRoute()
 const router = useRouter()
@@ -200,7 +201,7 @@ async function submitResult() {
           </n-space>
           <p v-if="task.note" style="opacity:.75">{{ task.note }}</p>
           <n-card v-if="text" size="small" title="文稿预览" style="margin: 12px 0">
-            <div style="max-height: 180px; overflow: auto; opacity: .8; line-height: 1.8">{{ text.content }}</div>
+            <div v-protect-copy class="task-passage" style="max-height: 180px; overflow: auto; opacity: .8; line-height: 1.8">{{ text.content }}</div>
           </n-card>
           <div v-if="lastRec" style="font-size: 14px; margin-bottom: 12px">
             上次成绩：<b>{{ Math.round(lastRec.cpm) }} CPM</b> · 准确率 {{ lastRec.accuracy }}%
@@ -218,7 +219,7 @@ async function submitResult() {
           <h2 style="margin:0">{{ task.title }}</h2>
           <n-button size="small" @click="abandon">放弃本次</n-button>
         </n-space>
-        <TypingEngine ref="engine" :text="text.content" :duration-sec="task.duration_sec" auto-start strict-input :loop="true" :show-pinyin="task.show_pinyin !== false" @finish="onFinish" @progress="onProgress" />
+        <TypingEngine ref="engine" :text="text.content" :duration-sec="task.duration_sec" auto-start prevent-paste protect-text :loop="true" :show-pinyin="task.show_pinyin !== false" @finish="onFinish" @progress="onProgress" />
       </div>
 
       <!-- 结果 -->
