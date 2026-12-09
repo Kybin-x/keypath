@@ -2,12 +2,14 @@
 // 学生端任务列表
 import { ref, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { NCard, NTag, NButton, NEmpty, NSpin, NTabs, NTabPane } from 'naive-ui'
+import { NCard, NTag, NButton, NEmpty, NSpin, NTabs, NTabPane, useMessage } from 'naive-ui'
 import { supabase } from '../lib/supabase'
 import { useUserStore } from '../stores/user'
+import { fetchAllRows } from '../lib/pagination'
 
 const router = useRouter()
 const user = useUserStore()
+const message = useMessage()
 const loading = ref(true)
 const tasks = ref([])
 const myRecords = ref([])
@@ -15,15 +17,15 @@ const myRecords = ref([])
 onMounted(async () => {
   try {
     const uid = user.user.id
-    const { data: ts } = await supabase.from('task_students').select('task_id').eq('student_id', uid)
+    const ts = await fetchAllRows(() => supabase.from('task_students').select('task_id').eq('student_id', uid).order('task_id'))
     const ids = (ts || []).map(t => t.task_id)
     if (ids.length) {
       const { data } = await supabase.from('tasks').select('*, texts(title)').in('id', ids).neq('status', 'draft').order('deadline', { ascending: false })
       tasks.value = data || []
-      const { data: recs } = await supabase.from('task_records').select('*').eq('student_id', uid).in('task_id', ids).order('submitted_at')
-      myRecords.value = recs || []
+      myRecords.value = await fetchAllRows(() => supabase.from('task_records').select('*').eq('student_id', uid).in('task_id', ids).order('submitted_at').order('id'))
     }
-  } finally { loading.value = false }
+  } catch (e) { message.error('读取任务成绩失败：' + e.message) }
+  finally { loading.value = false }
 })
 
 function recsFor(id) { return myRecords.value.filter(r => r.task_id === id) }

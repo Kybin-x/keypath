@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { NButton, NSpin, NEmpty } from 'naive-ui'
 import { supabase } from '../lib/supabase'
 import { avatarUrl } from '../lib/avatar'
+import { fetchAllRows } from '../lib/pagination'
 
 const route = useRoute()
 const router = useRouter()
@@ -37,7 +38,7 @@ onMounted(async () => {
       }
     }
     // 已有提交（中途打开大屏也能看到完成者成绩）
-    const { data: recs } = await supabase.from('task_records').select('student_id, cpm, wpm, accuracy, errors').eq('task_id', taskId).order('submitted_at')
+    const recs = await fetchAllRows(() => supabase.from('task_records').select('student_id, cpm, wpm, accuracy, errors').eq('task_id', taskId).order('submitted_at').order('id'))
     for (const r of recs || []) {
       const s = students.value[r.student_id]
       if (!s) continue

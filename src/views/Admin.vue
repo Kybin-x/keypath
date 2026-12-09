@@ -13,6 +13,7 @@ import { GAME_WORDS, EN_MEANINGS } from '../data/texts'
 import { clearGameWordsCache } from '../lib/gameWords'
 import { parseXlsxRows } from '../lib/zip'
 import { localDay } from '../lib/records'
+import { fetchAllRows } from '../lib/pagination'
 
 const message = useMessage()
 const user = useUserStore()
@@ -35,23 +36,24 @@ async function loadAll() {
     const today = localDay()
     const [c, s, te, t, k, ts, r, ci, a, l] = await Promise.all([
       supabase.from('classes').select('*').order('name'),
-      supabase.from('users').select('id, student_no, name, class_id, role').eq('role', 'student').order('student_no'),
+      fetchAllRows(() => supabase.from('users').select('id, student_no, name, class_id, role').eq('role', 'student').order('student_no').order('id')),
       supabase.from('users').select('id, student_no, name, role, created_at').in('role', ['teacher', 'super']).order('created_at'),
       supabase.from('texts').select('*').order('created_at'),
-      supabase.from('tasks').select('*').order('created_at', { ascending: false }),
-      supabase.from('task_students').select('task_id, student_id'),
-      supabase.from('task_records').select('*'),
+      fetchAllRows(() => supabase.from('tasks').select('*').order('created_at', { ascending: false }).order('id')),
+      fetchAllRows(() => supabase.from('task_students').select('task_id, student_id').order('task_id').order('student_id')),
+      fetchAllRows(() => supabase.from('task_records').select('*').order('submitted_at').order('id')),
       supabase.from('checkins').select('user_id, practice_sec').eq('day', today),
       supabase.from('achievements').select('*').order('sort'),
       supabase.from('practice_logs').select('user_id, kind, cpm, accuracy, created_at').eq('kind', 'practice').limit(5000),
     ])
-    classes.value = c.data || []; students.value = s.data || []
+    classes.value = c.data || []; students.value = s
     teachers.value = te.data || []
-    texts.value = t.data || []; tasks.value = k.data || []
-    taskStudents.value = ts.data || []
-    records.value = r.data || []; checkinsToday.value = ci.data || []
+    texts.value = t.data || []; tasks.value = k
+    taskStudents.value = ts
+    records.value = r; checkinsToday.value = ci.data || []
     achievements.value = a.data || []; logs.value = l.data || []
-  } finally { loading.value = false }
+  } catch (e) { message.error('加载教学数据失败：' + e.message) }
+  finally { loading.value = false }
 }
 onMounted(() => { loadAll(); loadGameWordsConfig() })
 
@@ -545,8 +547,10 @@ async function bulkDeleteTasks() {
   message.success(`已删除 ${ids.length} 个任务`)
   loadAll()
 }
-function bulkExportCsv() {
+async function bulkExportCsv() {
   const ids = [...taskSelected.value]
+  try { await Promise.all(ids.map(refreshTaskRecords)) }
+  catch (e) { return message.error('读取成绩失败：' + e.message) }
   const taskMap = Object.fromEntries(tasks.value.map(t => [t.id, t]))
   const allRecs = records.value
     .filter(r => ids.includes(r.task_id))
@@ -571,6 +575,25 @@ function bulkExportCsv() {
 
 // ---- 成绩查询与导出 ----
 const viewTask = ref(null)
+const detailLoading = ref(false)
+const detailError = ref('')
+let detailRequest = 0
+async function refreshTaskRecords(taskId) {
+  const rows = await fetchAllRows(() => supabase.from('task_records').select('*')
+    .eq('task_id', taskId).order('submitted_at').order('id'))
+  records.value = [...records.value.filter(r => r.task_id !== taskId), ...rows]
+}
+async function refreshDetail() {
+  const request = ++detailRequest
+  const taskId = viewTask.value?.id
+  detailError.value = ''
+  detailLoading.value = !!taskId
+  if (!taskId) return
+  try { await refreshTaskRecords(taskId) }
+  catch (e) { if (request === detailRequest) detailError.value = '读取成绩失败：' + e.message }
+  finally { if (request === detailRequest) detailLoading.value = false }
+}
+watch(viewTask, refreshDetail)
 const taskDetailRecs = computed(() => {
   if (!viewTask.value) return []
   const rule = viewTask.value.score_rule
@@ -612,7 +635,9 @@ function exportAllCsv() {
   a.download = `${viewTask.value.title}-全部提交.csv`
   a.click()
 }
-function exportTaskAllCsv(task) {
+async function exportTaskAllCsv(task) {
+  try { await refreshTaskRecords(task.id) }
+  catch (e) { return message.error('读取成绩失败：' + e.message) }
   const allRecs = records.value
     .filter(r => r.task_id === task.id)
     .map(r => ({ ...r, stu: stuMap.value[r.student_id] }))
@@ -882,10 +907,13 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
           <!-- 成绩详情 -->
           <n-modal :show="!!viewTask" preset="card" :title="`成绩 — ${viewTask?.title || ''}`" style="max-width: 760px" @update:show="v => !v && (viewTask = null)">
             <n-space justify="end" style="margin-bottom: 10px">
-              <n-button size="small" @click="exportCsv" :disabled="!taskDetailRecs.length">📥 导出最优成绩</n-button>
-              <n-button size="small" @click="exportAllCsv" :disabled="!records.filter(r => r.task_id === viewTask?.id).length">📥 导出全部提交</n-button>
+              <n-button size="small" @click="refreshDetail" :loading="detailLoading">刷新成绩</n-button>
+              <n-button size="small" @click="exportCsv" :disabled="detailLoading || !!detailError || !taskDetailRecs.length">📥 导出最优成绩</n-button>
+              <n-button size="small" @click="exportAllCsv" :disabled="detailLoading || !!detailError || !records.filter(r => r.task_id === viewTask?.id).length">📥 导出全部提交</n-button>
             </n-space>
-            <n-empty v-if="!taskDetailRecs.length" description="还没有学生提交" />
+            <p v-if="detailLoading">正在读取成绩…</p>
+            <p v-else-if="detailError" role="alert">{{ detailError }}，请点击刷新成绩重试。</p>
+            <n-empty v-else-if="!taskDetailRecs.length" description="还没有学生提交" />
             <n-table v-else size="small" :single-line="false">
               <thead><tr><th>#</th><th>学号</th><th>姓名</th><th>班级</th><th>CPM</th><th>准确率</th><th>用时</th><th>错误</th><th>提交时间</th></tr></thead>
               <tbody>

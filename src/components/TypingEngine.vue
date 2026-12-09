@@ -13,6 +13,7 @@ const props = defineProps({
   showKeyboard: { type: Boolean, default: true },
   showPinyin: { type: Boolean, default: true },
   autoFocus: { type: Boolean, default: true },
+  preventPaste: { type: Boolean, default: false }, // 课堂任务禁止粘贴、拖入，正常输入法不受限制
   meanings: { type: Object, default: null }, // {word: 中文释义}，打完单词后浮现
 })
 const emit = defineEmits(['finish', 'progress'])
@@ -158,7 +159,18 @@ function stripAutoPair(v) {
   return v
 }
 
+function isBlockedTransfer(e) {
+  return props.preventPaste && /^(insertFromPaste|insertFromDrop)/.test(e.inputType || '')
+}
+function onBeforeInput(e) {
+  if (isBlockedTransfer(e)) e.preventDefault()
+}
+function onTransfer(e) {
+  if (props.preventPaste) e.preventDefault()
+}
+
 function onInput(e) {
+  if (isBlockedTransfer(e)) { e.target.value = ''; return }
   if (composing.value) { compBuffer.value = e.target.value; return }
   const v = e.target.value
   if (v) consume(stripAutoPair(v))
@@ -277,7 +289,8 @@ const pinyinHints = computed(() => {
 </script>
 
 <template>
-  <div class="engine" :class="{ dark: settings.isDark }" @click="focus">
+  <div class="engine" :class="{ dark: settings.isDark }" @click="focus"
+    @paste="onTransfer" @drop="onTransfer" @dragover="onTransfer">
     <div class="statbar">
       <div class="stat" v-if="remainSec !== null"><span class="label">剩余时间</span><span class="val time">{{ fmtTime(remainSec) }}</span></div>
       <div class="stat" v-else><span class="label">用时</span><span class="val time">{{ fmtTime(elapsed) }}</span></div>
@@ -296,7 +309,8 @@ const pinyinHints = computed(() => {
         <div v-if="composing && compBuffer" class="ime-buffer">{{ compBuffer }}</div>
       </div>
       <!-- ghost-input 与 textarea-wrap 同级，覆盖在上方捕获键盘事件，但不在滚动容器内 -->
-      <input ref="inputEl" class="ghost-input" autocomplete="off" autocapitalize="off" spellcheck="false"
+      <input ref="inputEl" class="ghost-input" aria-label="打字输入区" autocomplete="off" autocapitalize="off" spellcheck="false"
+        @beforeinput="onBeforeInput"
         @keydown="onKeydown" @input="onInput" @compositionstart="onCompStart" @compositionend="onCompEnd"
         @focus="focused = true" @blur="focused = false" />
     </div>
