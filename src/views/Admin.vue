@@ -14,6 +14,7 @@ import { clearGameWordsCache } from '../lib/gameWords'
 import { parseXlsxRows } from '../lib/zip'
 import { localDay } from '../lib/records'
 import { fetchAllRows } from '../lib/pagination'
+import TextScopeButtons from '../components/TextScopeButtons.vue'
 
 const message = useMessage()
 const user = useUserStore()
@@ -38,7 +39,7 @@ async function loadAll() {
       supabase.from('classes').select('*').order('name'),
       fetchAllRows(() => supabase.from('users').select('id, student_no, name, class_id, role').eq('role', 'student').order('student_no').order('id')),
       supabase.from('users').select('id, student_no, name, role, created_at').in('role', ['teacher', 'super']).order('created_at'),
-      supabase.from('texts').select('*').order('created_at'),
+      fetchAllRows(() => supabase.from('texts').select('*').order('created_at').order('id')),
       fetchAllRows(() => supabase.from('tasks').select('*').order('created_at', { ascending: false }).order('id')),
       fetchAllRows(() => supabase.from('task_students').select('task_id, student_id').order('task_id').order('student_id')),
       fetchAllRows(() => supabase.from('task_records').select('*').order('submitted_at').order('id')),
@@ -48,7 +49,7 @@ async function loadAll() {
     ])
     classes.value = c.data || []; students.value = s
     teachers.value = te.data || []
-    texts.value = t.data || []; tasks.value = k
+    texts.value = t; tasks.value = k
     taskStudents.value = ts
     records.value = r; checkinsToday.value = ci.data || []
     achievements.value = a.data || []; logs.value = l.data || []
@@ -305,41 +306,100 @@ async function saveText() {
   showText.value = false
   loadAll()
 }
+// 选择只针对当前筛选结果中可编辑的文稿；切换筛选后清除隐藏选择。
+const textSelected = ref(new Set())
+const textBusy = ref(false)
+const selectedTexts = computed(() => tableTexts.value.filter(t => textSelected.value.has(t.id) && canEditText(t)))
+const selectableTexts = computed(() => tableTexts.value.filter(canEditText))
+const allTextsSelected = computed(() => selectableTexts.value.length > 0 && selectedTexts.value.length === selectableTexts.value.length)
+const someTextsSelected = computed(() => selectedTexts.value.length > 0 && !allTextsSelected.value)
+const canShareSelected = computed(() => user.isSuper && selectedTexts.value.length > 0 && selectedTexts.value.every(t => t.source === 'builtin'))
+const selectedScope = computed(() => {
+  const scopes = new Set(selectedTexts.value.map(textScope))
+  return scopes.size === 1 ? [...scopes][0] : ''
+})
+watch(tableTexts, rows => {
+  const visible = new Set(rows.filter(canEditText).map(t => t.id))
+  textSelected.value = new Set([...textSelected.value].filter(id => visible.has(id)))
+})
+function toggleText(t, checked) {
+  if (textBusy.value || !canEditText(t)) return
+  const next = new Set(textSelected.value)
+  checked ? next.add(t.id) : next.delete(t.id)
+  textSelected.value = next
+}
+function toggleAllTexts(checked) {
+  if (textBusy.value) return
+  textSelected.value = checked ? new Set(selectableTexts.value.map(t => t.id)) : new Set()
+}
+
+// 分批提交以控制请求长度；以服务端实际返回的 ID 确认结果，失败时保留未完成项。
+async function mutateTexts(targets, fields, successLabel) {
+  if (textBusy.value || !targets.length) return false
+  const snapshot = [...targets]
+  if (snapshot.some(t => !canEditText(t))) { message.error('包含无权修改的文稿'); return false }
+  textBusy.value = true
+  const changed = new Set()
+  try {
+    for (let start = 0; start < snapshot.length; start += 100) {
+      const ids = snapshot.slice(start, start + 100).map(t => t.id)
+      const query = fields === null ? supabase.from('texts').delete() : supabase.from('texts').update(fields)
+      const { data, error } = await query.in('id', ids).select('id')
+      if (error) throw error
+      for (const row of data || []) changed.add(row.id)
+      if (ids.some(id => !changed.has(id))) throw new Error('部分文稿已删除或权限已变更，请刷新后重试')
+    }
+    message.success(`${successLabel}（${changed.size} 篇）`)
+    return true
+  } catch (e) {
+    message.error(`${successLabel}未全部完成：${e.message}${changed.size ? `；已完成 ${changed.size} 篇` : ''}`)
+    return false
+  } finally {
+    if (fields === null) texts.value = texts.value.filter(t => !changed.has(t.id))
+    else for (const t of texts.value) if (changed.has(t.id)) Object.assign(t, fields)
+    textSelected.value = new Set([...textSelected.value].filter(id => !changed.has(id)))
+    textBusy.value = false
+  }
+}
+async function deleteSelectedTexts() {
+  await mutateTexts(selectedTexts.value, null, '文稿已删除')
+}
+const bulkCategory = ref(null)
+async function setSelectedCategory(clear = false) {
+  const category = clear ? '' : bulkCategory.value?.trim()
+  if (!clear && !category) return message.warning('请选择或输入分类')
+  await mutateTexts(selectedTexts.value, { category }, clear ? '分类已清空' : '分类已更新')
+}
 const showSharing = ref(false)
-const sharingText = ref(null)
-const sharingScope = ref('private')
+const sharingTargets = ref([])
 const sharingTeachers = ref([])
-const sharingBusy = ref(false)
-const sharingOptions = [
-  { label: '仅所属教师及其学生', value: 'private' },
-  { label: '全站通用', value: 'global' },
-  { label: '指定教师及其学生', value: 'selected' },
-]
+const teacherSearch = ref('')
 const teacherOptions = computed(() => teachers.value.filter(t => t.role === 'teacher')
   .map(t => ({ label: `${t.name}（${t.student_no}）`, value: t.id })))
+const filteredTeacherOptions = computed(() => teacherOptions.value.filter(t => t.label.toLowerCase().includes(teacherSearch.value.trim().toLowerCase())))
+function textScope(t) {
+  return t.is_global ? 'global' : t.shared_teacher_ids?.length ? 'selected' : 'private'
+}
 function sharingLabel(t) {
   return t.is_global ? '全站通用' : t.shared_teacher_ids?.length ? `指定 ${t.shared_teacher_ids.length} 位教师` : '仅所属教师及其学生'
 }
-function editSharing(t) {
-  sharingText.value = t
-  sharingScope.value = t.is_global ? 'global' : t.shared_teacher_ids?.length ? 'selected' : 'private'
-  sharingTeachers.value = [...(t.shared_teacher_ids || [])]
-  showSharing.value = true
+async function chooseTextScope(targets, scope) {
+  if (!user.isSuper || textBusy.value || !targets.length || targets.some(t => t.source !== 'builtin')) return
+  if (scope === 'selected') {
+    sharingTargets.value = [...targets]
+    // 批量修改会替换所选文稿的共享对象，初始仅勾选所有文稿共同的教师。
+    sharingTeachers.value = (targets[0].shared_teacher_ids || []).filter(id => targets.every(t => (t.shared_teacher_ids || []).includes(id)))
+    teacherSearch.value = ''
+    showSharing.value = true
+  } else if (['private', 'global'].includes(scope)) {
+    await mutateTexts(targets, { is_global: scope === 'global', shared_teacher_ids: [] }, '可见范围已更新')
+  }
 }
 async function saveSharing() {
-  if (!user.isSuper || sharingBusy.value) return
-  if (sharingScope.value === 'selected' && !sharingTeachers.value.length) return message.warning('请选择至少一位教师')
-  sharingBusy.value = true
-  try {
-    const fields = { is_global: sharingScope.value === 'global',
-      shared_teacher_ids: sharingScope.value === 'selected' ? sharingTeachers.value : [] }
-    const { data, error } = await supabase.from('texts').update(fields).eq('id', sharingText.value.id).select('id').single()
-    if (error || !data) throw error || new Error('文稿不存在或无权修改')
-    Object.assign(sharingText.value, fields)
-    showSharing.value = false
-    message.success('文稿可见范围已更新')
-  } catch (e) { message.error(e.message) }
-  finally { sharingBusy.value = false }
+  if (!user.isSuper) return
+  if (!sharingTeachers.value.length) return message.warning('请选择至少一位教师')
+  const ok = await mutateTexts(sharingTargets.value, { is_global: false, shared_teacher_ids: [...sharingTeachers.value] }, '可见范围已更新')
+  if (ok) showSharing.value = false
 }
 
 // ---- 教师账号管理（超管） ----
@@ -449,10 +509,7 @@ function resetWordPairs() {
   gameWordsZh.value = GAME_WORDS.zh.join('\n')
 }
 async function deleteText(t) {
-  if (!canEditText(t)) return
-  const { error } = await supabase.from('texts').delete().eq('id', t.id)
-  if (error) return message.error('删除失败：' + error.message)
-  loadAll()
+  await mutateTexts([t], null, '文稿已删除')
 }
 
 // ---- 任务管理 ----
@@ -840,7 +897,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
         <n-tab-pane name="texts" tab="📄 文稿管理">
           <n-space style="margin-bottom: 12px" align="center">
             <n-button type="primary" @click="newText">＋ 添加文稿</n-button>
-            <span style="opacity:.55;font-size:13px">{{ user.isSuper ? '点击“可见范围”可设为私有、全站通用或指定教师共享' : '仅可管理自己的文稿；获授权的共享文稿可用于布置任务' }}</span>
+            <span style="opacity:.55;font-size:13px">{{ user.isSuper ? '可见范围可直接切换；勾选文稿后可批量修改' : '仅可管理自己的文稿；获授权的共享文稿可用于布置任务' }}</span>
           </n-space>
           <n-space style="margin-bottom: 12px" align="center">
             <n-select v-model:value="tFilter.cats" multiple clearable placeholder="分类（可多选）"
@@ -850,22 +907,47 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
             <n-select v-model:value="tFilter.source" clearable placeholder="来源" :options="SOURCE_OPTS" style="width: 110px" size="small" />
             <span style="opacity:.55;font-size:13px">共 {{ tableTexts.length }} 篇</span>
           </n-space>
+          <n-card v-if="selectedTexts.length" size="small" style="margin-bottom:12px" aria-label="文稿批量操作">
+            <n-space align="center" :size="12">
+              <n-tag type="info">已选 {{ selectedTexts.length }} 篇</n-tag>
+              <n-button size="tiny" :disabled="textBusy" @click="textSelected = new Set()">取消选择</n-button>
+              <template v-if="user.isSuper">
+                <span>可见范围</span>
+                <TextScopeButtons :scope="selectedScope" :disabled="textBusy || !canShareSelected"
+                  @select="scope => chooseTextScope(selectedTexts, scope)" />
+                <span v-if="!canShareSelected" style="font-size:12px;opacity:.6">个人文稿不支持共享</span>
+              </template>
+              <n-select v-model:value="bulkCategory" filterable tag clearable :disabled="textBusy"
+                :options="categoryOptions" placeholder="选择或输入分类" size="small" style="width:180px" />
+              <n-button size="small" :disabled="textBusy" @click="setSelectedCategory()">修改分类</n-button>
+              <n-button size="small" :disabled="textBusy" @click="setSelectedCategory(true)">清空分类</n-button>
+              <n-popconfirm :disabled="textBusy" @positive-click="deleteSelectedTexts">
+                <template #trigger><n-button size="small" type="error" :disabled="textBusy">批量删除</n-button></template>
+                确定删除选中的 {{ selectedTexts.length }} 篇文稿？删除不可恢复，关联任务将失去文稿。
+              </n-popconfirm>
+              <span v-if="textBusy" role="status">正在保存…</span>
+            </n-space>
+          </n-card>
           <n-table size="small" :single-line="false">
-            <thead><tr><th>标题</th><th>分类</th><th>语言</th><th>难度</th><th>来源</th><th>字数</th><th>可见范围</th><th>操作</th></tr></thead>
+            <thead><tr><th style="width:36px"><n-checkbox :checked="allTextsSelected" :indeterminate="someTextsSelected"
+              :disabled="textBusy || !selectableTexts.length" aria-label="全选当前筛选结果中的可编辑文稿" @update:checked="toggleAllTexts" /></th><th>标题</th><th>分类</th><th>语言</th><th>难度</th><th>来源</th><th>字数</th><th>可见范围</th><th>操作</th></tr></thead>
             <tbody>
               <tr v-for="t in tableTexts" :key="t.id">
+                <td><n-checkbox :checked="textSelected.has(t.id)" :disabled="textBusy || !canEditText(t)"
+                  :aria-label="`选择文稿：${t.title}`" @update:checked="checked => toggleText(t, checked)" /></td>
                 <td>{{ t.title }}</td>
                 <td><n-tag v-if="t.category" size="tiny" round>{{ t.category }}</n-tag><span v-else style="opacity:.4">—</span></td>
                 <td>{{ LANGS.find(l => l.value === t.lang)?.label }}</td>
                 <td>{{ ['', '初级', '中级', '高级'][t.difficulty] }}</td>
                 <td>{{ t.source !== 'builtin' ? '学生' : (teacherMap[t.owner_id]?.role === 'teacher' ? `教师·${teacherMap[t.owner_id].name}` : '内置') }}</td>
                 <td>{{ t.content.length }}</td>
-                <td><n-button v-if="user.isSuper && t.source === 'builtin'" size="tiny" @click="editSharing(t)">{{ sharingLabel(t) }}</n-button><span v-else>{{ t.source === 'user' ? '个人文稿' : sharingLabel(t) }}</span></td>
+                <td><TextScopeButtons v-if="user.isSuper && t.source === 'builtin'" :scope="textScope(t)" :disabled="textBusy"
+                  @select="scope => chooseTextScope([t], scope)" /><span v-else>{{ t.source === 'user' ? '个人文稿' : sharingLabel(t) }}</span></td>
                 <td>
                   <n-space size="small">
-                    <n-button v-if="canEditText(t)" size="tiny" @click="editText(t)">编辑</n-button>
+                    <n-button v-if="canEditText(t)" size="tiny" :disabled="textBusy" @click="editText(t)">编辑</n-button>
                     <span v-if="!canEditText(t)" style="opacity:.55">共享只读</span>
-                    <n-popconfirm v-if="canEditText(t)" @positive-click="deleteText(t)"><template #trigger><n-button size="tiny" type="error" quaternary>删除</n-button></template>确定删除？</n-popconfirm>
+                    <n-popconfirm v-if="canEditText(t)" :disabled="textBusy" @positive-click="deleteText(t)"><template #trigger><n-button size="tiny" type="error" quaternary :disabled="textBusy">删除</n-button></template>确定删除？</n-popconfirm>
                   </n-space>
                 </td>
               </tr>
@@ -1159,13 +1241,16 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
       </n-tabs>
     </n-spin>
 
-    <n-modal v-model:show="showSharing" preset="card" title="文稿可见范围" style="max-width: 540px">
-      <p>{{ sharingText?.title }}</p>
-      <n-select v-model:value="sharingScope" :options="sharingOptions" />
-      <n-select v-if="sharingScope === 'selected'" v-model:value="sharingTeachers" multiple filterable
-        :options="teacherOptions" placeholder="选择可使用此文稿的教师" style="margin-top:16px" />
+    <n-modal v-model:show="showSharing" preset="card" title="指定共享教师" style="max-width: 540px" :mask-closable="!textBusy" :closable="!textBusy">
+      <p>{{ sharingTargets.length === 1 ? sharingTargets[0]?.title : `为 ${sharingTargets.length} 篇文稿设置相同的共享教师` }}</p>
+      <n-input v-model:value="teacherSearch" clearable placeholder="搜索教师姓名或账号" :disabled="textBusy" />
+      <n-checkbox-group v-model:value="sharingTeachers" :disabled="textBusy" style="margin-top:16px;max-height:240px;overflow:auto">
+        <n-space vertical><n-checkbox v-for="option in filteredTeacherOptions" :key="option.value" :value="option.value" :label="option.label" /></n-space>
+      </n-checkbox-group>
+      <n-empty v-if="!filteredTeacherOptions.length" description="没有匹配的教师" style="margin-top:16px" />
+      <p v-if="sharingTargets.length > 1" style="font-size:12px;opacity:.65">保存后将替换这些文稿原有的共享名单。</p>
       <p style="opacity:.65">共享教师可以练习和布置任务，编辑、删除权限仍属于文稿所有者和管理员。已布置任务的教师和学生仍可读取任务文稿。</p>
-      <n-button type="primary" :loading="sharingBusy" @click="saveSharing">保存可见范围</n-button>
+      <n-button type="primary" :loading="textBusy" @click="saveSharing">保存可见范围</n-button>
     </n-modal>
 
     <!-- 添加文稿弹窗 -->
