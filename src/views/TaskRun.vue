@@ -1,5 +1,5 @@
 <script setup>
-// 任务执行页：文稿预览 → 计时练习 → 提交成绩 + 对比；练习中向教师大屏实时广播
+// 任务执行页：文稿预览 → 计时练习 → 提交成绩 + 对比；练习中通过授权接口更新教师大屏
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NCard, NButton, NSpin, NSpace, NTag, useMessage } from 'naive-ui'
@@ -65,61 +65,51 @@ onMounted(async () => {
   finally { loading.value = false }
 })
 
-// ---- 订阅任务变更：教师修改时长/状态时学生端实时响应 ----
-let taskChannel = null
+// 通过带会话凭证的 API 获取任务变更，沿用同一套数据权限。
+let taskPoll = null
+let pollingTask = false
+let disposed = false
+async function refreshTask() {
+  if (pollingTask || disposed) return
+  pollingTask = true
+  try {
+    const { data: next, error } = await supabase.from('tasks').select('*').eq('id', taskId).single()
+    if (error || !next || !task.value || disposed) return
+    const durChanged = next.duration_sec !== task.value.duration_sec
+    const statusChanged = next.status !== task.value.status
+    task.value = { ...task.value, ...next }
+    if (durChanged && phase.value === 'typing') message.info(`⏱ 教师已将练习时长调整为 ${Math.round(next.duration_sec / 60)} 分钟`, { duration: 5000 })
+    if (statusChanged && next.status === 'closed' && phase.value === 'typing') {
+      message.warning('任务已被关闭，正在自动提交本次成绩…', { duration: 5000 })
+      engine.value?.finish()
+    }
+  } finally { pollingTask = false }
+}
 function subscribeTask() {
-  taskChannel = supabase
-    .channel(`task-meta-${route.params.id}`)
-    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'tasks', filter: `id=eq.${route.params.id}` },
-      (payload) => {
-        if (!payload.new || !task.value) return
-        const next = payload.new
-        const durChanged = next.duration_sec !== task.value.duration_sec
-        const statusChanged = next.status !== task.value.status
-        // 先更新本地 task（TypingEngine 的 durationSec prop 随之变化）
-        task.value = { ...task.value, ...next }
-        if (durChanged && phase.value === 'typing') {
-          const min = Math.round(next.duration_sec / 60)
-          message.info(`⏱ 教师已将练习时长调整为 ${min} 分钟`, { duration: 5000 })
-        }
-        if (statusChanged && next.status === 'closed' && phase.value === 'typing') {
-          message.warning('任务已被关闭，正在自动提交本次成绩…', { duration: 5000 })
-          engine.value?.finish()
-        }
-      })
-    .subscribe()
+  if (!disposed) taskPoll = setInterval(() => { refreshTask().catch(() => {}) }, 5000)
 }
 
-// ---- 实时大屏广播：学生练习中每秒向 task-live 频道发送一次成绩 ----
-let liveChannel = null
+// 学生仅能写入自己的进度，教师仅能读取自己任务的大屏。
 let lastSend = 0
-function ensureChannel() {
-  if (liveChannel) return
-  liveChannel = supabase.channel(`task-live-${route.params.id}`)
-  liveChannel.subscribe()
-}
+let progressQueue = Promise.resolve()
 function broadcast(s, done) {
-  try {
-    ensureChannel()
-    liveChannel?.send({
-      type: 'broadcast', event: 'progress',
-      payload: {
-        sid: user.user.id, name: user.user.name, avatar: user.user.avatar,
-        cpm: s.cpm, wpm: s.wpm, accuracy: s.accuracy, errors: s.errors,
-        chars: s.correctChars, done: !!done,
-      },
-    })
-  } catch { /* 大屏广播失败不影响练习 */ }
+  const row = { task_id: taskId, student_id: studentId,
+    payload: { cpm: s.cpm, wpm: s.wpm, accuracy: s.accuracy, errors: s.errors,
+      chars: s.correctChars, done: !!done }, updated_at: new Date().toISOString() }
+  // 保持顺序，避免较早的进行中请求覆盖最后的完成状态。
+  progressQueue = progressQueue.then(async () => {
+    await supabase.from('task_live_progress').upsert(row, { onConflict: 'task_id,student_id' })
+  }).catch(() => {})
 }
 function onProgress(s) {
   const now = Date.now()
-  if (now - lastSend < 1000) return
+  if (now - lastSend < 2000) return
   lastSend = now
   broadcast(s, false)
 }
 onBeforeUnmount(() => {
-  if (liveChannel) supabase.removeChannel(liveChannel)
-  if (taskChannel) supabase.removeChannel(taskChannel)
+  disposed = true
+  clearInterval(taskPoll)
 })
 
 function canStart() {

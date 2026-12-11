@@ -1,11 +1,13 @@
 import { defineStore } from 'pinia'
 import { supabase } from '../lib/supabase'
+import { sessionToken, saveSession, clearSession } from '../lib/session'
+import { clearGameWordsCache } from '../lib/gameWords'
 
 const KEY = 'keypath_session'
 
 export const useUserStore = defineStore('user', {
   state: () => ({
-    user: JSON.parse(localStorage.getItem(KEY) || 'null'), // null=访客
+    user: sessionToken() ? JSON.parse(localStorage.getItem(KEY) || 'null') : null,
   }),
   getters: {
     isLogin: s => !!s.user,
@@ -14,12 +16,15 @@ export const useUserStore = defineStore('user', {
     isSuper: s => s.user?.role === 'super',
   },
   actions: {
-    async login(account, name, password, { dryRun = false } = {}) {
-      const { data, error } = await supabase.rpc('fn_login', { p_account: account, p_name: name, p_password: password })
-      if (error) throw new Error('无法连接数据库，请确认已在 Supabase 运行 schema.sql（' + error.message + '）')
+    async login(account, name, password, { totpCode = '' } = {}) {
+      const { data, error } = await supabase.rpc('fn_login_session', { p_account: account, p_name: name, p_password: password, p_code: totpCode })
+      if (error) throw new Error('登录失败：' + error.message)
       if (!data.ok) throw new Error(data.msg)
-      // dryRun: 密码验证通过但不写 session（TOTP 未验证）
-      if (dryRun && data.totp_required) return data
+      // 二步验证完成前不保存登录凭证。
+      if (data.totp_required) return data
+      if (!data.token) throw new Error('未获得登录凭证，请重试')
+      saveSession(data.token, data.expires_at)
+      clearGameWordsCache()
       this.user = data.user
       localStorage.setItem(KEY, JSON.stringify(data.user))
       return data
@@ -28,7 +33,10 @@ export const useUserStore = defineStore('user', {
       this.user = u
       localStorage.setItem(KEY, JSON.stringify(u))
     },
-    logout() {
+    async logout() {
+      try { await supabase.rpc('fn_logout_session') } catch { /* 离线时仍清除本机凭证 */ }
+      clearGameWordsCache()
+      clearSession()
       this.user = null
       localStorage.removeItem(KEY)
     },

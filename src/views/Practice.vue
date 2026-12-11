@@ -40,14 +40,8 @@ async function loadTexts() {
   if (await dbAvailable()) {
     const { data } = await supabase.from('texts').select('*').order('created_at')
     if (data?.length) {
-      // 班级范围：全站文稿对所有人可见；教师私有文稿仅对其班级学生（及本人）可见
-      let classTeacherId = null
-      if (user.user?.class_id) {
-        const { data: cls } = await supabase.from('classes').select('teacher_id').eq('id', user.user.class_id).maybeSingle()
-        classTeacherId = cls?.teacher_id || null
-      }
-      texts.value = data.filter(t => t.source === 'builtin' &&
-        (t.is_global !== false || t.owner_id === user.user?.id || (classTeacherId && t.owner_id === classTeacherId)))
+      // 数据库已按会话、所属班级及共享范围筛选。
+      texts.value = data.filter(t => t.source === 'builtin')
       myTexts.value = data.filter(t => t.source === 'user' && t.owner_id === user.user?.id)
       return
     }

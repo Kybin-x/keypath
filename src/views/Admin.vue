@@ -239,9 +239,9 @@ async function deleteClass(classId) {
 // ---- 文稿管理（新增 / 编辑 / 分类 / 班级范围） ----
 const showText = ref(false)
 const textForm = ref({ id: null, title: '', content: '', lang: 'zh', difficulty: 1, category: '' })
-// 教师仅见全站文稿与自己的文稿；超管全见
-const visibleTexts = computed(() => user.isSuper ? texts.value
-  : texts.value.filter(t => t.is_global !== false || t.owner_id === user.user.id))
+// 读取范围由数据库校验；共享文稿只读，所属教师或管理员可编辑。
+const visibleTexts = computed(() => texts.value)
+const canEditText = t => user.isSuper || t.owner_id === user.user.id
 const actualCategories = computed(() => [...new Set(texts.value.map(t => t.category).filter(Boolean))])
 const categoryOptions = computed(() => {
   const set = new Set(actualCategories.value)
@@ -284,6 +284,7 @@ function newText() {
   showText.value = true
 }
 function editText(t) {
+  if (!canEditText(t)) return
   textForm.value = { id: t.id, title: t.title, content: t.content, lang: t.lang, difficulty: t.difficulty, category: t.category || '' }
   showText.value = true
 }
@@ -296,19 +297,49 @@ async function saveText() {
     if (error) return message.error(error.message)
     message.success('文稿已更新')
   } else {
-    // 超管添加 → 全站；教师添加 → 仅自己班级可见，超管可在列表中开放全站
-    const { error } = await supabase.from('texts').insert({ ...fields, source: 'builtin', owner_id: user.user.id, is_global: user.isSuper })
+    // 新文稿默认私有，由管理员按需开放共享。
+    const { error } = await supabase.from('texts').insert({ ...fields, source: 'builtin', owner_id: user.user.id, is_global: false })
     if (error) return message.error(error.message)
-    message.success(user.isSuper ? '文稿已添加（全站可用）' : '文稿已添加（仅你的班级可见）')
+    message.success('文稿已添加（仅所属教师及其学生可见）')
   }
   showText.value = false
   loadAll()
 }
-async function toggleGlobal(t, v) {
-  const { error } = await supabase.from('texts').update({ is_global: v }).eq('id', t.id)
-  if (error) return message.error(error.message)
-  t.is_global = v
-  message.success(v ? '已设为全站使用' : '已改为仅该教师班级使用')
+const showSharing = ref(false)
+const sharingText = ref(null)
+const sharingScope = ref('private')
+const sharingTeachers = ref([])
+const sharingBusy = ref(false)
+const sharingOptions = [
+  { label: '仅所属教师及其学生', value: 'private' },
+  { label: '全站通用', value: 'global' },
+  { label: '指定教师及其学生', value: 'selected' },
+]
+const teacherOptions = computed(() => teachers.value.filter(t => t.role === 'teacher')
+  .map(t => ({ label: `${t.name}（${t.student_no}）`, value: t.id })))
+function sharingLabel(t) {
+  return t.is_global ? '全站通用' : t.shared_teacher_ids?.length ? `指定 ${t.shared_teacher_ids.length} 位教师` : '仅所属教师及其学生'
+}
+function editSharing(t) {
+  sharingText.value = t
+  sharingScope.value = t.is_global ? 'global' : t.shared_teacher_ids?.length ? 'selected' : 'private'
+  sharingTeachers.value = [...(t.shared_teacher_ids || [])]
+  showSharing.value = true
+}
+async function saveSharing() {
+  if (!user.isSuper || sharingBusy.value) return
+  if (sharingScope.value === 'selected' && !sharingTeachers.value.length) return message.warning('请选择至少一位教师')
+  sharingBusy.value = true
+  try {
+    const fields = { is_global: sharingScope.value === 'global',
+      shared_teacher_ids: sharingScope.value === 'selected' ? sharingTeachers.value : [] }
+    const { data, error } = await supabase.from('texts').update(fields).eq('id', sharingText.value.id).select('id').single()
+    if (error || !data) throw error || new Error('文稿不存在或无权修改')
+    Object.assign(sharingText.value, fields)
+    showSharing.value = false
+    message.success('文稿可见范围已更新')
+  } catch (e) { message.error(e.message) }
+  finally { sharingBusy.value = false }
 }
 
 // ---- 教师账号管理（超管） ----
@@ -418,7 +449,9 @@ function resetWordPairs() {
   gameWordsZh.value = GAME_WORDS.zh.join('\n')
 }
 async function deleteText(t) {
-  await supabase.from('texts').delete().eq('id', t.id)
+  if (!canEditText(t)) return
+  const { error } = await supabase.from('texts').delete().eq('id', t.id)
+  if (error) return message.error('删除失败：' + error.message)
   loadAll()
 }
 
@@ -459,7 +492,7 @@ async function saveTask() {
   const f = taskForm.value
   if (!f.title || !f.text_id || !f.class_ids.length) return message.warning('请填写标题、选择文稿和班级')
   const fields = {
-    title: f.title, note: f.note, text_id: f.text_id, teacher_id: user.user.id,
+    title: f.title, note: f.note, text_id: f.text_id, teacher_id: f.id ? tasks.value.find(t => t.id === f.id)?.teacher_id : user.user.id,
     start_at: new Date(f.range[0]).toISOString(), deadline: new Date(f.range[1]).toISOString(),
     duration_sec: f.duration_min * 60, allow_retry: f.allow_retry, score_rule: f.score_rule, status: f.status, show_pinyin: f.show_pinyin,
   }
@@ -807,7 +840,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
         <n-tab-pane name="texts" tab="📄 文稿管理">
           <n-space style="margin-bottom: 12px" align="center">
             <n-button type="primary" @click="newText">＋ 添加文稿</n-button>
-            <span style="opacity:.55;font-size:13px">{{ user.isSuper ? '可通过"全站使用"开关控制教师文稿的可见范围' : '你添加的文稿仅对你的班级可见' }}</span>
+            <span style="opacity:.55;font-size:13px">{{ user.isSuper ? '点击“可见范围”可设为私有、全站通用或指定教师共享' : '仅可管理自己的文稿；获授权的共享文稿可用于布置任务' }}</span>
           </n-space>
           <n-space style="margin-bottom: 12px" align="center">
             <n-select v-model:value="tFilter.cats" multiple clearable placeholder="分类（可多选）"
@@ -818,7 +851,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
             <span style="opacity:.55;font-size:13px">共 {{ tableTexts.length }} 篇</span>
           </n-space>
           <n-table size="small" :single-line="false">
-            <thead><tr><th>标题</th><th>分类</th><th>语言</th><th>难度</th><th>来源</th><th>字数</th><th v-if="user.isSuper">全站使用</th><th>操作</th></tr></thead>
+            <thead><tr><th>标题</th><th>分类</th><th>语言</th><th>难度</th><th>来源</th><th>字数</th><th>可见范围</th><th>操作</th></tr></thead>
             <tbody>
               <tr v-for="t in tableTexts" :key="t.id">
                 <td>{{ t.title }}</td>
@@ -827,11 +860,12 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
                 <td>{{ ['', '初级', '中级', '高级'][t.difficulty] }}</td>
                 <td>{{ t.source !== 'builtin' ? '学生' : (teacherMap[t.owner_id]?.role === 'teacher' ? `教师·${teacherMap[t.owner_id].name}` : '内置') }}</td>
                 <td>{{ t.content.length }}</td>
-                <td v-if="user.isSuper"><n-switch size="small" :value="t.is_global !== false" @update:value="v => toggleGlobal(t, v)" /></td>
+                <td><n-button v-if="user.isSuper && t.source === 'builtin'" size="tiny" @click="editSharing(t)">{{ sharingLabel(t) }}</n-button><span v-else>{{ t.source === 'user' ? '个人文稿' : sharingLabel(t) }}</span></td>
                 <td>
                   <n-space size="small">
-                    <n-button size="tiny" @click="editText(t)">编辑</n-button>
-                    <n-popconfirm @positive-click="deleteText(t)"><template #trigger><n-button size="tiny" type="error" quaternary>删除</n-button></template>确定删除？</n-popconfirm>
+                    <n-button v-if="canEditText(t)" size="tiny" @click="editText(t)">编辑</n-button>
+                    <span v-if="!canEditText(t)" style="opacity:.55">共享只读</span>
+                    <n-popconfirm v-if="canEditText(t)" @positive-click="deleteText(t)"><template #trigger><n-button size="tiny" type="error" quaternary>删除</n-button></template>确定删除？</n-popconfirm>
                   </n-space>
                 </td>
               </tr>
@@ -1011,7 +1045,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
                 <n-input v-model:value="wordPairs" type="textarea" :rows="14" placeholder="每行一个：单词,中文释义&#10;cat,猫&#10;speed,速度" />
                 <n-button type="primary" style="margin-top: 10px" @click="saveWordPairs">保存单词词库</n-button>
               </n-tab-pane>
-              <n-tab-pane name="zh" tab="🀄 中文词语词库">
+              <n-tab-pane v-if="user.isSuper" name="zh" tab="🀄 中文词语词库">
                 <p style="opacity:.65;font-size:13px;margin-top:4px">供游戏的中文模式使用（太空射击 / 消消乐 / 打地鼠等），每行一个词语。保存后对全体学生生效。</p>
                 <n-input v-model:value="gameWordsZh" type="textarea" :rows="14" placeholder="每行一个词语" />
                 <n-button type="primary" style="margin-top: 10px" @click="saveZhWords">保存中文词库</n-button>
@@ -1021,7 +1055,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
         </n-tab-pane>
 
         <!-- 游戏配置 -->
-        <n-tab-pane name="gameconfig" tab="🎮 游戏配置">
+        <n-tab-pane v-if="user.isSuper" name="gameconfig" tab="🎮 游戏配置">
           <n-card size="small">
             <n-tabs type="segment" animated>
               <n-tab-pane name="space" tab="🚀 太空射击关卡">
@@ -1069,7 +1103,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
         </n-tab-pane>
 
         <!-- 成就配置 -->
-        <n-tab-pane name="ach" tab="🏅 成就配置">
+        <n-tab-pane v-if="user.isSuper" name="ach" tab="🏅 成就配置">
           <p style="opacity:.65;font-size:13px">可自定义成就名称、说明、图标与阈值（如 CPM 门槛、连续打卡天数）</p>
           <n-table size="small" :single-line="false">
             <thead><tr><th style="width:60px">图标</th><th style="width:140px">名称</th><th>说明</th><th style="width:100px">阈值</th><th style="width:80px"></th></tr></thead>
@@ -1124,6 +1158,15 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
         </n-tab-pane>
       </n-tabs>
     </n-spin>
+
+    <n-modal v-model:show="showSharing" preset="card" title="文稿可见范围" style="max-width: 540px">
+      <p>{{ sharingText?.title }}</p>
+      <n-select v-model:value="sharingScope" :options="sharingOptions" />
+      <n-select v-if="sharingScope === 'selected'" v-model:value="sharingTeachers" multiple filterable
+        :options="teacherOptions" placeholder="选择可使用此文稿的教师" style="margin-top:16px" />
+      <p style="opacity:.65">共享教师可以练习和布置任务，编辑、删除权限仍属于文稿所有者和管理员。已布置任务的教师和学生仍可读取任务文稿。</p>
+      <n-button type="primary" :loading="sharingBusy" @click="saveSharing">保存可见范围</n-button>
+    </n-modal>
 
     <!-- 添加文稿弹窗 -->
     <n-modal v-model:show="showText" preset="card" :title="textForm.id ? '编辑文稿' : '添加内置文稿'" style="max-width: 560px">

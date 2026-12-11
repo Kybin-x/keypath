@@ -19,7 +19,9 @@ const now = ref(Date.now())
 // sid -> { name, avatar, cpm, wpm, accuracy, errors, chars, done, lastTs, started }
 const students = ref({})
 
-let channel = null
+let poll = null
+let polling = false
+let disposed = false
 let clock = null
 
 onMounted(async () => {
@@ -46,24 +48,33 @@ onMounted(async () => {
       s.done = true; s.started = true
     }
 
-    channel = supabase.channel(`task-live-${taskId}`)
-    channel.on('broadcast', { event: 'progress' }, ({ payload: p }) => {
-      const s = students.value[p.sid] || (students.value[p.sid] = { name: p.name, avatar: p.avatar, done: false })
-      // 完成后保留最终成绩，不被后续重练的实时数据立即覆盖名次（重练仍显示进行中状态）
-      Object.assign(s, {
-        name: p.name, avatar: p.avatar, cpm: Math.round(p.cpm), wpm: Math.round(p.wpm),
-        accuracy: p.accuracy, errors: p.errors, chars: p.chars,
-        done: p.done || s.done, lastTs: Date.now(), started: true,
-        typing: !p.done,
-      })
-    })
-    channel.subscribe()
-    clock = setInterval(() => { now.value = Date.now() }, 1500)
+    await refreshProgress()
+    if (!disposed) poll = setInterval(() => { refreshProgress().catch(() => {}) }, 2000)
+    if (!disposed) clock = setInterval(() => { now.value = Date.now() }, 1500)
   } finally { loading.value = false }
 })
 
+async function refreshProgress() {
+  if (polling || disposed) return
+  polling = true
+  try {
+    const { data, error } = await supabase.from('task_live_progress').select('student_id, payload, updated_at').eq('task_id', taskId)
+    if (error || disposed) return
+    for (const row of data || []) {
+      const s = students.value[row.student_id]
+      const p = row.payload
+      if (!s || !p) continue
+      Object.assign(s, {
+        cpm: Math.round(p.cpm), wpm: Math.round(p.wpm), accuracy: p.accuracy,
+        errors: p.errors, chars: p.chars, done: p.done || s.done,
+        lastTs: new Date(row.updated_at).getTime(), started: true, typing: !p.done,
+      })
+    }
+  } finally { polling = false }
+}
 onBeforeUnmount(() => {
-  if (channel) supabase.removeChannel(channel)
+  disposed = true
+  clearInterval(poll)
   clearInterval(clock)
 })
 

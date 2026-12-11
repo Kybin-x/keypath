@@ -1,5 +1,6 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 import { useUserStore } from './stores/user'
+import { sessionToken } from './lib/session'
 
 const routes = [
   { path: '/', component: () => import('./views/Home.vue') },
@@ -24,8 +25,8 @@ const router = createRouter({ history: createWebHashHistory(), routes })
 
 router.beforeEach((to) => {
   const u = useUserStore()
-  if (to.meta.auth && !u.isLogin) return '/login'
-  if (to.meta.teacher && !u.isTeacher) return '/login'
+  if (to.meta.auth && (!u.isLogin || !sessionToken())) return '/login'
+  if (to.meta.teacher && (!u.isTeacher || !sessionToken())) return '/login'
 })
 
 export default router

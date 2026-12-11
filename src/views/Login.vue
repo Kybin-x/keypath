@@ -5,8 +5,6 @@ import { NCard, NTabs, NTabPane, NForm, NFormItem, NInput, NButton, useMessage, 
 import { useUserStore } from '../stores/user'
 import { evaluateAchievements } from '../lib/records'
 import { AVATAR_STYLES, avatarUrl } from '../lib/avatar'
-import { verifyTotp } from '../lib/totp'
-import { supabase } from '../lib/supabase'
 
 const router = useRouter()
 const message = useMessage()
@@ -20,7 +18,6 @@ const loading = ref(false)
 // TOTP 二步验证
 const totpStep = ref(false)    // 是否进入第二步
 const totpCode = ref('')
-const totpPending = ref(null)  // 密码验证通过的临时用户对象
 const totpLoading = ref(false)
 
 async function verifyTotpStep() {
@@ -29,16 +26,9 @@ async function verifyTotpStep() {
   }
   totpLoading.value = true
   try {
-    // 重新用密码换取 TOTP secret（密码已验证，只是取 secret）
-    const { data: r } = await supabase.rpc('fn_get_totp_secret', {
-      p_account: admForm.value.no,
-      p_password: admForm.value.pwd,
-    })
-    if (!r?.ok) throw new Error(r?.msg || '获取验证配置失败')
-    const ok = await verifyTotp(r.secret, totpCode.value)
-    if (!ok) { message.error('验证码错误或已过期，请重试'); return }
-    // 验证通过 → 完成登录
-    await afterLogin(totpPending.value)
+    const result = await user.login(admForm.value.no, '', admForm.value.pwd, { totpCode: totpCode.value })
+    if (result.totp_required) throw new Error('请输入身份验证器验证码')
+    await afterLogin(result.user)
   } catch (e) { message.error(e.message) } finally { totpLoading.value = false }
 }
 
@@ -65,10 +55,9 @@ async function doLogin(isStudent) {
   loading.value = true
   try {
     const f = isStudent ? stuForm.value : admForm.value
-    const result = await user.login(isStudent ? f.no : f.no, isStudent ? f.name : '', f.pwd, { dryRun: !isStudent })
+    const result = await user.login(isStudent ? f.no : f.no, isStudent ? f.name : '', f.pwd)
     if (!isStudent && result?.totp_required) {
       // 管理员且已启用 TOTP → 进入第二步
-      totpPending.value = result.user
       totpCode.value = ''
       totpStep.value = true
       return

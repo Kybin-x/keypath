@@ -34,8 +34,8 @@ const userOptions = computed(() => user.isLogin
   ? [{ label: '个人中心', key: 'profile' }, { label: '退出登录', key: 'logout' }]
   : [{ label: '登录', key: 'login' }])
 
-function onUserSelect(key) {
-  if (key === 'logout') { user.logout(); router.push('/') }
+async function onUserSelect(key) {
+  if (key === 'logout') { await user.logout(); router.push('/') }
   else if (key === 'login') router.push('/login')
   else router.push('/profile')
 }

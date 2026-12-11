@@ -33,6 +33,7 @@ beforeEach(() => {
       : table === 'texts' ? { content: '测试内容', lang: 'zh' } : []
     const q = { then: resolve => resolve({ data, error: null }) }
     for (const name of ['select', 'eq', 'single', 'order', 'limit']) q[name] = () => q
+    q.upsert = row => { mocks.send(row); return q }
     return q
   })
 })
