@@ -86,6 +86,9 @@ it('指定共享文稿保留在教师列表和任务选项中，编辑权限只�
   expect(vm.taskTextOptions.map(t => t.value)).toContain('shared')
   expect(vm.canEditText(state.tables.texts[0])).toBe(true)
   expect(vm.canEditText(state.tables.texts[1])).toBe(false)
+  vm.viewText(vm.texts[1])
+  expect(vm.showTextPreview).toBe(true)
+  expect(vm.previewText.content).toBe('共享')
   vm.editText(state.tables.texts[1]); expect(vm.showText).toBe(false)
 })
 it('管理员保存指定教师范围，切换为全站时清除指定列表', async () => {

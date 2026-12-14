@@ -239,6 +239,12 @@ async function deleteClass(classId) {
 
 // ---- 文稿管理（新增 / 编辑 / 分类 / 班级范围） ----
 const showText = ref(false)
+const previewText = ref(null)
+const showTextPreview = ref(false)
+function viewText(t) {
+  previewText.value = t
+  showTextPreview.value = true
+}
 const textForm = ref({ id: null, title: '', content: '', lang: 'zh', difficulty: 1, category: '' })
 // 读取范围由数据库校验；共享文稿只读，所属教师或管理员可编辑。
 const visibleTexts = computed(() => texts.value)
@@ -945,6 +951,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
                   @select="scope => chooseTextScope([t], scope)" /><span v-else>{{ t.source === 'user' ? '个人文稿' : sharingLabel(t) }}</span></td>
                 <td>
                   <n-space size="small">
+                    <n-button size="tiny" @click="viewText(t)">查看</n-button>
                     <n-button v-if="canEditText(t)" size="tiny" :disabled="textBusy" @click="editText(t)">编辑</n-button>
                     <span v-if="!canEditText(t)" style="opacity:.55">共享只读</span>
                     <n-popconfirm v-if="canEditText(t)" :disabled="textBusy" @positive-click="deleteText(t)"><template #trigger><n-button size="tiny" type="error" quaternary :disabled="textBusy">删除</n-button></template>确定删除？</n-popconfirm>
@@ -1251,6 +1258,17 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
       <p v-if="sharingTargets.length > 1" style="font-size:12px;opacity:.65">保存后将替换这些文稿原有的共享名单。</p>
       <p style="opacity:.65">共享教师可以练习和布置任务，编辑、删除权限仍属于文稿所有者和管理员。已布置任务的教师和学生仍可读取任务文稿。</p>
       <n-button type="primary" :loading="textBusy" @click="saveSharing">保存可见范围</n-button>
+    </n-modal>
+
+    <n-modal v-model:show="showTextPreview" preset="card" :title="previewText?.title || '查看文稿'" style="max-width:800px">
+      <template v-if="previewText">
+        <n-space style="margin-bottom:12px">
+          <n-tag size="small">{{ previewText.category || '未分类' }}</n-tag>
+          <n-tag size="small">{{ LANGS.find(l => l.value === previewText.lang)?.label }}</n-tag>
+          <n-tag v-if="!canEditText(previewText)" size="small" type="info">共享只读</n-tag>
+        </n-space>
+        <div class="text-preview-content" style="white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.9;max-height:60vh;overflow:auto">{{ previewText.content }}</div>
+      </template>
     </n-modal>
 
     <!-- 添加文稿弹窗 -->
