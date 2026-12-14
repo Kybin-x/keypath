@@ -115,4 +115,11 @@ select pg_temp.assert_true((public.fn_delete_teacher('00000000-0000-4000-8000-00
 reset role;
 select 'All tenant permission checks passed' as result;
 
+select set_config('request.headers','{"x-keypath-session":"test-a"}',true);
+set local role anon;
+insert into public.tasks(id,title,teacher_id,text_id,deadline,status) values ('00000000-0000-4000-8000-000000000051','__permission_publish','00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000033',now()+interval '1 day','open') returning id;
+insert into public.task_students values ('00000000-0000-4000-8000-000000000051','00000000-0000-4000-8000-000000000021');
+insert into public.tasks(title,teacher_id,text_id,deadline,status) values ('__permission_draft','00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000031',now()+interval '1 day','draft') returning id;
+reset role;
+select 'teacher publish, draft and assignment passed' result;
 rollback;
