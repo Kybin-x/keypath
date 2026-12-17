@@ -161,3 +161,22 @@ it('批量共享设置相同教师列表，直接切换私有无需再打开弹�
   expect(vm.showSharing).toBe(false)
   expect(vm.texts.every(t => t.shared_teacher_ids.length === 0 && !t.is_global)).toBe(true)
 })
+
+it('成绩超时不会清空班级和学生，重新加载后恢复成绩', async () => {
+  state.tables.classes = [{ id: 'c', name: '测试班' }]
+  state.failRecords = true
+  const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    const vm = await setup()
+    expect(vm.classes).toEqual(state.tables.classes)
+    expect(vm.students).toHaveLength(1)
+    expect(vm.loadFailures).toEqual(['任务成绩'])
+    state.failRecords = false
+    await vm.loadAll()
+    expect(vm.loadFailures).toEqual([])
+    expect(vm.records).toHaveLength(1003)
+    state.failRecords = true
+    await vm.loadAll()
+    expect(vm.records).toHaveLength(1003)
+  } finally { spy.mockRestore() }
+})

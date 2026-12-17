@@ -31,30 +31,38 @@ const checkinsToday = ref([])
 const achievements = ref([])
 const logs = ref([])
 
+const loadFailures = ref([])
+let loadVersion = 0
 async function loadAll() {
+  const version = ++loadVersion
   loading.value = true
-  try {
-    const today = localDay()
-    const [c, s, te, t, k, ts, r, ci, a, l] = await Promise.all([
-      supabase.from('classes').select('*').order('name'),
-      fetchAllRows(() => supabase.from('users').select('id, student_no, name, class_id, role').eq('role', 'student').order('student_no').order('id')),
-      supabase.from('users').select('id, student_no, name, role, created_at').in('role', ['teacher', 'super']).order('created_at'),
-      fetchAllRows(() => supabase.from('texts').select('*').order('created_at').order('id')),
-      fetchAllRows(() => supabase.from('tasks').select('*').order('created_at', { ascending: false }).order('id')),
-      fetchAllRows(() => supabase.from('task_students').select('task_id, student_id').order('task_id').order('student_id')),
-      fetchAllRows(() => supabase.from('task_records').select('*').order('submitted_at').order('id')),
-      supabase.from('checkins').select('user_id, practice_sec').eq('day', today),
-      supabase.from('achievements').select('*').order('sort'),
-      supabase.from('practice_logs').select('user_id, kind, cpm, accuracy, created_at').eq('kind', 'practice').limit(5000),
-    ])
-    classes.value = c.data || []; students.value = s
-    teachers.value = te.data || []
-    texts.value = t; tasks.value = k
-    taskStudents.value = ts
-    records.value = r; checkinsToday.value = ci.data || []
-    achievements.value = a.data || []; logs.value = l.data || []
-  } catch (e) { message.error('加载教学数据失败：' + e.message) }
-  finally { loading.value = false }
+  loadFailures.value = []
+  const today = localDay()
+  const requests = [
+    ['班级', classes, () => supabase.from('classes').select('*').order('name')],
+    ['学生', students, () => fetchAllRows(() => supabase.from('users').select('id, student_no, name, class_id, role').eq('role', 'student').order('student_no').order('id'))],
+    ['教师', teachers, () => supabase.from('users').select('id, student_no, name, role, created_at').in('role', ['teacher', 'super']).order('created_at')],
+    ['文稿', texts, () => fetchAllRows(() => supabase.from('texts').select('*').order('created_at').order('id'))],
+    ['任务', tasks, () => fetchAllRows(() => supabase.from('tasks').select('*').order('created_at', { ascending: false }).order('id'))],
+    ['学生指派', taskStudents, () => fetchAllRows(() => supabase.from('task_students').select('task_id, student_id').order('task_id').order('student_id'))],
+    ['任务成绩', records, () => fetchAllRows(() => supabase.from('task_records').select('*').order('submitted_at').order('id'))],
+    ['今日打卡', checkinsToday, () => supabase.from('checkins').select('user_id, practice_sec').eq('day', today)],
+    ['成就', achievements, () => supabase.from('achievements').select('*').order('sort')],
+    ['练习记录', logs, () => supabase.from('practice_logs').select('user_id, kind, cpm, accuracy, created_at').eq('kind', 'practice').limit(5000)],
+  ]
+  // 每项独立提交，分页读取只有整项成功才替换旧数据。
+  await Promise.all(requests.map(async ([label, target, read]) => {
+    try {
+      const result = await read()
+      if (result.error) throw result.error
+      if (version === loadVersion) target.value = Array.isArray(result) ? result : result.data || []
+    } catch (error) {
+      if (version !== loadVersion) return
+      loadFailures.value.push(label)
+      console.error(label + '加载失败', error)
+    }
+  }))
+  if (version === loadVersion) loading.value = false
 }
 onMounted(() => { loadAll(); loadGameWordsConfig() })
 
@@ -224,6 +232,7 @@ async function bulkDeleteStudents() {
   loadAll()
 }
 async function deleteClass(classId) {
+  if (loadFailures.value.includes('学生')) return message.warning('请先重新加载学生名单')
   const ids = students.value.filter(s => s.class_id === classId).map(s => s.id)
   if (ids.length) {
     const { data, error } = await supabase.rpc('fn_delete_students', { p_actor: user.user.id, p_ids: ids })
@@ -778,11 +787,15 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
 <template>
   <div>
     <h2 style="margin-top:0">🛠️ 教学管理</h2>
+    <n-space v-if="loadFailures.length" align="center" style="margin-bottom:12px" role="alert">
+      <span>{{ loadFailures.join('、') }}加载失败，相关数据可能不完整。</span>
+      <n-button size="small" :loading="loading" @click="loadAll">重新加载</n-button>
+    </n-space>
     <n-spin :show="loading">
       <n-tabs type="line" size="large">
         <!-- 班级总览 -->
         <n-tab-pane name="overview" tab="📊 班级总览">
-          <n-empty v-if="!classes.length" description="还没有班级，先到「学生管理」导入学生" />
+          <n-empty v-if="!loading && !loadFailures.includes('班级') && !classes.length" description="还没有班级，先到「学生管理」导入学生" />
           <n-grid v-else :cols="3" :x-gap="14" :y-gap="14" item-responsive responsive="screen">
             <n-gi v-for="c in classStats" :key="c.id" span="3 m:1">
               <n-card :title="c.name" size="small">
