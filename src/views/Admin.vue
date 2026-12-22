@@ -1,6 +1,6 @@
 <script setup>
 // 教学管理：班级总览 / 学生管理 / 文稿管理 / 任务管理 / 出勤 / 成就配置 / 教师账号(超管)
-import { ref, computed, onMounted, watch, nextTick } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import * as echarts from 'echarts'
 import {
   NCard, NTabs, NTabPane, NButton, NSpace, NInput, NSelect, NDatePicker, NInputNumber, NSwitch,
@@ -14,6 +14,7 @@ import { clearGameWordsCache } from '../lib/gameWords'
 import { parseXlsxRows } from '../lib/zip'
 import { localDay } from '../lib/records'
 import { fetchAllRows } from '../lib/pagination'
+import { serverClock, taskState } from '../lib/taskTime'
 import TextScopeButtons from '../components/TextScopeButtons.vue'
 
 const message = useMessage()
@@ -563,6 +564,7 @@ const taskFormStudents = computed(() => taskForm.value
 async function saveTask() {
   const f = taskForm.value
   if (!f.title || !f.text_id || !f.class_ids.length) return message.warning('请填写标题、选择文稿和班级')
+  if (!f.range || !(f.range[0] < f.range[1])) return message.warning('结束时间必须晚于开始时间')
   const fields = {
     title: f.title, note: f.note, text_id: f.text_id, teacher_id: f.id ? tasks.value.find(t => t.id === f.id)?.teacher_id : user.user.id,
     start_at: new Date(f.range[0]).toISOString(), deadline: new Date(f.range[1]).toISOString(),
@@ -781,6 +783,25 @@ async function createTeacher() {
 }
 
 const LANGS = [{ label: '中文', value: 'zh' }, { label: '英文', value: 'en' }, { label: '数字符号', value: 'num' }, { label: '混合', value: 'mix' }]
+const taskNow = ref(null)
+let clockTimer
+let clockDisposed = false
+onMounted(async () => {
+  try {
+    const clock = await serverClock()
+    if (clockDisposed) return
+    taskNow.value = clock()
+    clockTimer = setInterval(() => { taskNow.value = clock() }, 1000)
+  } catch { /* 时间服务不可用时保留发布状态 */ }
+})
+onBeforeUnmount(() => { clockDisposed = true; clearInterval(clockTimer) })
+function taskTag(t) {
+  if (t.status !== 'open') return STATUS_TAG[t.status]
+  if (!taskNow.value) return ['已发布', 'info']
+  const state = taskState(t, taskNow.value)
+  if (state === 'upcoming') return ['未开始', 'info']
+  return state === 'closed' ? STATUS_TAG.closed : STATUS_TAG.open
+}
 const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'], closed: ['已截止', 'warning'], archived: ['已归档', 'default'] }
 </script>
 
@@ -1018,7 +1039,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
                 <n-checkbox :checked="taskSelected.has(t.id)" @update:checked="() => toggleTask(t.id)" />
                 <div>
                   <b>{{ t.title }}</b>
-                  <n-tag size="tiny" round :type="STATUS_TAG[t.status][1]" style="margin-left: 8px">{{ STATUS_TAG[t.status][0] }}</n-tag>
+                  <n-tag size="tiny" round :type="taskTag(t)[1]" style="margin-left: 8px">{{ taskTag(t)[0] }}</n-tag>
                   <div style="font-size:12px;opacity:.6;margin-top:4px">
                     {{ new Date(t.start_at).toLocaleString('zh-CN') }} ~ {{ new Date(t.deadline).toLocaleString('zh-CN') }}
                     ｜ {{ Math.round(t.duration_sec / 60) }} 分钟 ｜ {{ t.score_rule === 'best' ? '取最高分' : '取最后一次' }}
@@ -1107,7 +1128,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
                 </n-space>
               </div>
               <n-radio-group v-model:value="taskForm.status" size="small">
-                <n-radio-button value="open">立即发布</n-radio-button>
+                <n-radio-button value="open">按起止时间开放</n-radio-button>
                 <n-radio-button value="draft">存为草稿</n-radio-button>
               </n-radio-group>
               <n-button type="primary" block @click="saveTask">{{ taskForm?.id ? '保存修改' : '确认发布' }}</n-button>

@@ -41,14 +41,7 @@ function cachePending() {
 
 onMounted(async () => {
   try {
-    const { data: t, error } = await supabase.from('tasks').select('*').eq('id', taskId).single()
-    if (error) throw error
-    task.value = t
-    if (t?.text_id) {
-      const { data: tx, error: textError } = await supabase.from('texts').select('*').eq('id', t.text_id).single()
-      if (textError) throw textError
-      text.value = tx
-    }
+    await refreshTask()
     const { data: recs, error: recError } = await supabase.from('task_records').select('*').eq('task_id', taskId)
       .eq('student_id', studentId).order('submitted_at', { ascending: false }).limit(1)
     if (recError) throw recError
@@ -67,26 +60,55 @@ onMounted(async () => {
 
 // 通过带会话凭证的 API 获取任务变更，沿用同一套数据权限。
 let taskPoll = null
-let pollingTask = false
 let disposed = false
-async function refreshTask() {
-  if (pollingTask || disposed) return
-  pollingTask = true
-  try {
-    const { data: next, error } = await supabase.from('tasks').select('*').eq('id', taskId).single()
-    if (error || !next || !task.value || disposed) return
-    const durChanged = next.duration_sec !== task.value.duration_sec
-    const statusChanged = next.status !== task.value.status
-    task.value = { ...task.value, ...next }
-    if (durChanged && phase.value === 'typing') message.info(`⏱ 教师已将练习时长调整为 ${Math.round(next.duration_sec / 60)} 分钟`, { duration: 5000 })
-    if (statusChanged && next.status === 'closed' && phase.value === 'typing') {
-      message.warning('任务已被关闭，正在自动提交本次成绩…', { duration: 5000 })
-      engine.value?.finish()
-    }
-  } finally { pollingTask = false }
+let request = 0
+let deadlineTimer
+const starting = ref(false)
+const blocked = ref('')
+function stopTyping() {
+  if (phase.value !== 'typing') return
+  if (engine.value?.stats()?.typedChars) engine.value.finish()
+  else phase.value = 'preview'
+}
+function lockTask(reason) {
+  blocked.value = reason
+  stopTyping()
+  text.value = null
+}
+async function refreshTask(id = null) {
+  const seq = ++request
+  const { data, error } = await supabase.rpc('fn_task_window', { p_task_id: taskId, p_attempt_id: id })
+  if (disposed || seq !== request) return false
+  if (error || !data?.task) {
+    if (error?.code === 'P0001') lockTask(error.message)
+    throw error || new Error('无法确认任务时间')
+  }
+  const next = data.task
+  const previous = task.value
+  task.value = next
+  clearTimeout(deadlineTimer)
+  const left = Date.parse(next.deadline) - Date.parse(data.now)
+  if (!data.available || !(left > 0)) {
+    lockTask(next.status === 'open' && Date.parse(data.now) < Date.parse(next.start_at) ? '任务尚未开始' : '任务已结束')
+    return false
+  }
+  if (left < 2147483647) deadlineTimer = setTimeout(() => lockTask('任务已截止'), left)
+  blocked.value = ''
+  if (previous && next.duration_sec !== previous.duration_sec && phase.value === 'typing') {
+    message.info(`教师已将练习时长调整为 ${Math.round(next.duration_sec / 60)} 分钟`)
+  }
+  if (!text.value || previous?.text_id !== next.text_id) {
+    const { data: tx, error: textError } = await supabase.from('texts').select('*').eq('id', next.text_id).single()
+    if (disposed || seq !== request || blocked.value) return false
+    if (textError) throw textError
+    text.value = tx
+  }
+  return !!text.value
 }
 function subscribeTask() {
-  if (!disposed) taskPoll = setInterval(() => { refreshTask().catch(() => {}) }, 5000)
+  if (!disposed) taskPoll = setInterval(() => {
+    if (!starting.value && phase.value !== 'result') refreshTask().catch(() => {})
+  }, 5000)
 }
 
 // 学生仅能写入自己的进度，教师仅能读取自己任务的大屏。
@@ -110,21 +132,19 @@ function onProgress(s) {
 onBeforeUnmount(() => {
   disposed = true
   clearInterval(taskPoll)
+  clearTimeout(deadlineTimer)
 })
 
-function canStart() {
-  if (!task.value || loading.value || loadError.value) return false
-  const now = new Date()
-  if (task.value.status !== 'open') return false
-  if (new Date(task.value.start_at) > now) { message.warning('任务还未开始'); return false }
-  if (new Date(task.value.deadline) < now) { message.warning('任务已截止'); return false }
-  if (lastRec.value && !task.value.allow_retry) { message.warning('该任务不允许重复提交'); return false }
-  return true
-}
-
-function startAttempt() {
-  if (!canStart() || saveStatus.value === 'saving' || saveStatus.value === 'error') return
-  attemptId = crypto.randomUUID()
+async function startAttempt() {
+  if (starting.value || loading.value || loadError.value || ['saving','error'].includes(saveStatus.value)) return
+  if (lastRec.value && !task.value.allow_retry) return message.warning('该任务不允许重复提交')
+  starting.value = true
+  try {
+    const id = crypto.randomUUID()
+    if (!await refreshTask(id)) return message.warning(blocked.value || '任务暂不可用')
+    attemptId = id
+  } catch (e) { message.error(e.message); return }
+  finally { starting.value = false }
   attemptLang = text.value?.lang || ''
   comparison.value = lastRec.value ? { cpm: Math.round(lastRec.value.cpm), accuracy: Number(lastRec.value.accuracy) } : null
   result.value = null; unlocked.value = []; saveStatus.value = ''; saveError.value = ''
@@ -167,18 +187,20 @@ async function submitResult() {
           <h2 style="margin-top:0">📋 {{ task.title }}</h2>
           <n-space style="margin-bottom: 12px">
             <n-tag round type="info">时长 {{ Math.round(task.duration_sec / 60) }} 分钟</n-tag>
+            <n-tag round>开始 {{ new Date(task.start_at).toLocaleString('zh-CN') }}</n-tag>
             <n-tag round type="warning">截止 {{ new Date(task.deadline).toLocaleString('zh-CN') }}</n-tag>
             <n-tag round>{{ task.allow_retry ? (task.score_rule === 'best' ? '可重复 · 取最高分' : '可重复 · 取最后一次') : '仅一次机会' }}</n-tag>
           </n-space>
           <p v-if="task.note" style="opacity:.75">{{ task.note }}</p>
-          <n-card v-if="text" size="small" title="文稿预览" style="margin: 12px 0">
+          <p v-if="blocked" role="status">{{ blocked }}</p>
+          <n-card v-if="text && !blocked" size="small" title="文稿预览" style="margin: 12px 0">
             <div v-protect-copy class="task-passage" style="max-height: 180px; overflow: auto; opacity: .8; line-height: 1.8">{{ text.content }}</div>
           </n-card>
           <div v-if="lastRec" style="font-size: 14px; margin-bottom: 12px">
             上次成绩：<b>{{ Math.round(lastRec.cpm) }} CPM</b> · 准确率 {{ lastRec.accuracy }}%
           </div>
           <n-space justify="center">
-            <n-button type="primary" size="large" :disabled="!text || !!loadError" @click="startAttempt">开始练习 ⏱</n-button>
+            <n-button type="primary" size="large" :loading="starting" :disabled="!text || !!blocked || !!loadError" @click="startAttempt">开始练习 ⏱</n-button>
             <n-button size="large" @click="router.push('/tasks')">返回</n-button>
           </n-space>
         </n-card>
@@ -196,7 +218,7 @@ async function submitResult() {
       <!-- 结果 -->
       <div v-else style="max-width: 560px; margin: 30px auto">
         <ResultCard :result="result" :unlocked="unlocked" :saved="saveStatus === 'saved'"
-          :save-status="saveStatus" :save-error="saveError" :retry-allowed="task.allow_retry" :compare="comparison"
+          :save-status="saveStatus" :save-error="saveError" :retry-allowed="task.allow_retry && !blocked" :compare="comparison"
           @resubmit="submitResult" @retry="startAttempt" @close="router.push('/tasks')" />
       </div>
     </template>

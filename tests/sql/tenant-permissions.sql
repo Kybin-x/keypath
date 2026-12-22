@@ -86,6 +86,24 @@ select pg_temp.assert_true((select count(*) from public.texts where title like '
 select pg_temp.assert_true((select count(*) from public.task_records)=1,'teacher sees own student grades');
 
 select set_config('request.headers','{"x-keypath-session":"test-student"}',true);
+-- Student's local clock cannot open a future task, including its global passage.
+reset role;
+update public.tasks set start_at=now()+interval '1 hour', text_id='00000000-0000-4000-8000-000000000033' where id='00000000-0000-4000-8000-000000000041';
+set local role anon;
+select pg_temp.assert_true((public.fn_task_window('00000000-0000-4000-8000-000000000041',gen_random_uuid())->>'available')::boolean=false,'future task locked');
+select pg_temp.assert_true(not exists(select 1 from public.texts where id='00000000-0000-4000-8000-000000000033'),'future shared passage hidden');
+select pg_temp.must_reject($cmd$insert into public.task_records(task_id,student_id) values ('00000000-0000-4000-8000-000000000041','00000000-0000-4000-8000-000000000021')$cmd$);
+select pg_temp.must_reject($cmd$insert into public.task_live_progress(task_id,student_id,payload) values ('00000000-0000-4000-8000-000000000041','00000000-0000-4000-8000-000000000021','{}')$cmd$);
+reset role;
+update public.tasks set start_at=now()-interval '1 hour',deadline=now()-interval '1 minute' where id='00000000-0000-4000-8000-000000000041';
+set local role anon;
+select pg_temp.assert_true((public.fn_task_window('00000000-0000-4000-8000-000000000041')->>'available')::boolean=false,'deadline enforced');
+select pg_temp.must_reject($cmd$insert into public.task_records(task_id,student_id) values ('00000000-0000-4000-8000-000000000041','00000000-0000-4000-8000-000000000021')$cmd$);
+reset role;
+update public.tasks set deadline=now()+interval '1 hour' where id='00000000-0000-4000-8000-000000000041';
+set local role anon;
+select pg_temp.assert_true((public.fn_task_window('00000000-0000-4000-8000-000000000041','00000000-0000-4000-8000-000000000081')->>'available')::boolean,'active task can start');
+
 select pg_temp.assert_true((select count(*) from public.users)=1,'student only own profile');
 select pg_temp.assert_true((select count(*) from public.tasks)=1,'student assigned task');
 select pg_temp.assert_true((select count(*) from public.texts where title like '__permission_%')=3,'student can use teacher shared texts');
@@ -103,6 +121,14 @@ select pg_temp.assert_true((select count(*) from public.task_live_progress)=0,'o
 select set_config('request.headers','{"x-keypath-session":"test-a"}',true);
 select pg_temp.assert_true((select count(*) from public.task_records)=1,'own student grade visible to teacher');
 select pg_temp.assert_true((select count(*) from public.task_live_progress)=1,'own task live progress visible');
+reset role;
+update public.tasks set status='closed' where id='00000000-0000-4000-8000-000000000041';
+set local role anon;
+select set_config('request.headers','{"x-keypath-session":"test-student"}',true);
+select pg_temp.must_reject($cmd$insert into public.task_records(task_id,student_id) values ('00000000-0000-4000-8000-000000000041','00000000-0000-4000-8000-000000000021')$cmd$);
+insert into public.task_records(id,task_id,student_id) values ('00000000-0000-4000-8000-000000000081','00000000-0000-4000-8000-000000000041','00000000-0000-4000-8000-000000000021');
+select pg_temp.assert_true((select (payload->>'done')::boolean from public.task_live_progress where task_id='00000000-0000-4000-8000-000000000041'),'auto-submit updates board');
+select set_config('request.headers','{"x-keypath-session":"test-a"}',true);
 select pg_temp.assert_true((public.fn_reset_password('00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000021')->>'ok')::boolean,'teacher can reset own student password');
 select set_config('request.headers','{"x-keypath-session":"test-student"}',true);
 select pg_temp.assert_true((select count(*) from public.users)=0,'reset password revoked old session');

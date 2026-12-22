@@ -1,10 +1,11 @@
 <script setup>
 // 学生端任务列表
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, onBeforeUnmount, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { NCard, NTag, NButton, NEmpty, NSpin, NTabs, NTabPane, useMessage } from 'naive-ui'
 import { supabase } from '../lib/supabase'
 import { useUserStore } from '../stores/user'
+import { serverClock, taskState } from '../lib/taskTime'
 import { fetchAllRows } from '../lib/pagination'
 
 const router = useRouter()
@@ -14,8 +15,16 @@ const loading = ref(true)
 const tasks = ref([])
 const myRecords = ref([])
 
+const now = ref(0)
+let tick
+let disposed = false
+onBeforeUnmount(() => { disposed = true; clearInterval(tick) })
 onMounted(async () => {
   try {
+    const clock = await serverClock()
+    if (disposed) return
+    now.value = clock()
+    tick = setInterval(() => { now.value = clock() }, 1000)
     const uid = user.user.id
     const ts = await fetchAllRows(() => supabase.from('task_students').select('task_id').eq('student_id', uid).order('task_id'))
     const ids = (ts || []).map(t => t.task_id)
@@ -35,11 +44,12 @@ function bestFor(id) {
   return rs.reduce((a, b) => Number(b.cpm) > Number(a.cpm) ? b : a)
 }
 function isActive(t) {
-  const now = new Date()
-  return t.status === 'open' && new Date(t.start_at) <= now && new Date(t.deadline) >= now
+  return taskState(t, now.value) === 'active'
 }
 function remain(t) {
-  const ms = new Date(t.deadline) - new Date()
+  if (taskState(t, now.value) === 'upcoming') return '开始于 ' + new Date(t.start_at).toLocaleString('zh-CN')
+  if (!isActive(t)) return '已结束'
+  const ms = Date.parse(t.deadline) - now.value
   if (ms <= 0) return '已截止'
   const h = Math.floor(ms / 3600000), d = Math.floor(h / 24)
   return d > 0 ? `剩 ${d} 天 ${h % 24} 小时` : `剩 ${h} 小时 ${Math.floor(ms % 3600000 / 60000)} 分`
@@ -47,7 +57,8 @@ function remain(t) {
 
 const pending = computed(() => tasks.value.filter(t => isActive(t) && !recsFor(t.id).length))
 const doing = computed(() => tasks.value.filter(t => isActive(t) && recsFor(t.id).length))
-const closed = computed(() => tasks.value.filter(t => !isActive(t)))
+const upcoming = computed(() => tasks.value.filter(t => taskState(t, now.value) === 'upcoming'))
+const closed = computed(() => tasks.value.filter(t => taskState(t, now.value) === 'closed'))
 </script>
 
 <template>
@@ -61,6 +72,9 @@ const closed = computed(() => tasks.value.filter(t => !isActive(t)))
         </n-tab-pane>
         <n-tab-pane name="doing" :tab="`🟡 可再练 (${doing.length})`">
           <TaskList :list="doing" :best-for="bestFor" :recs-for="recsFor" :remain="remain" active />
+        </n-tab-pane>
+        <n-tab-pane name="upcoming" :tab="`未开始 (${upcoming.length})`">
+          <TaskList :list="upcoming" :best-for="bestFor" :recs-for="recsFor" :remain="remain" />
         </n-tab-pane>
         <n-tab-pane name="closed" :tab="`⚪ 已结束 (${closed.length})`">
           <TaskList :list="closed" :best-for="bestFor" :recs-for="recsFor" :remain="remain" />

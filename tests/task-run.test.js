@@ -6,7 +6,7 @@ import TaskRun from '../src/views/TaskRun.vue'
 import TypingEngine from '../src/components/TypingEngine.vue'
 import ResultCard from '../src/components/ResultCard.vue'
 
-const mocks = vi.hoisted(() => ({ from: vi.fn(), save: vi.fn(), send: vi.fn(), success: vi.fn(), error: vi.fn(), callbacks: [] }))
+const mocks = vi.hoisted(() => ({ rpc: vi.fn(), from: vi.fn(), save: vi.fn(), send: vi.fn(), success: vi.fn(), error: vi.fn(), callbacks: [] }))
 vi.mock('../src/lib/records', () => ({ saveTaskRecord: mocks.save }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: { id: 'task' } }), useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('naive-ui', () => ({
@@ -16,7 +16,7 @@ vi.mock('naive-ui', () => ({
   useMessage: () => ({ success: mocks.success, error: mocks.error, warning: vi.fn(), info: vi.fn() }),
 }))
 vi.mock('../src/lib/supabase', () => ({ supabase: {
-  from: mocks.from, removeChannel: vi.fn(), channel: () => {
+  rpc: mocks.rpc, from: mocks.from, removeChannel: vi.fn(), channel: () => {
     const channel = { send: mocks.send, subscribe: () => channel, on: (_kind, _filter, callback) => { mocks.callbacks.push(callback); return channel } }
     return channel
   },
@@ -27,6 +27,9 @@ const cacheKey = 'keypath_pending_task:student:task'
 beforeEach(() => {
   localStorage.clear(); setActivePinia(createPinia()); useUserStore().setUser({ id: 'student', name: '测试学生' })
   mocks.save.mockReset(); mocks.callbacks.length = 0; mocks.send.mockResolvedValue('ok')
+  mocks.rpc.mockReset().mockImplementation(async () => ({
+    data: { task: (await mocks.from('tasks')).data, now: '2026-01-01', available: true }
+  }))
   mocks.from.mockImplementation(table => {
     const data = table === 'tasks' ? { id: 'task', title: '测试任务', text_id: 'text', duration_sec: 60,
       start_at: '2020-01-01', deadline: '2099-01-01', status: 'open', allow_retry: false }
@@ -89,4 +92,22 @@ it('预览禁复制，只有任务输入区启用防粘贴，沿用原有打字�
   expect(copy.defaultPrevented).toBe(true)
   vm.startAttempt(); await flushPromises()
   expect(wrapper.findComponent(TypingEngine).props('preventPaste')).toBe(true)
+})
+
+it('未到服务器开始时间时不读取文稿，直接点击也不能开始', async () => {
+  mocks.rpc.mockResolvedValue({ data: { task: { start_at: '2026-01-02', deadline: '2026-01-03', status: 'open', text_id: 'text' }, now: '2026-01-01', available: false } })
+  const vm = await mountTask()
+  expect(vm.blocked).toBe('任务尚未开始')
+  expect(wrapper.find('.task-passage').exists()).toBe(false)
+  await vm.startAttempt()
+  expect(vm.phase).toBe('preview')
+  expect(mocks.from).not.toHaveBeenCalledWith('texts')
+})
+it('预览后教师改期，开始前再次向服务器确认并收起文稿', async () => {
+  const vm = await mountTask()
+  mocks.rpc.mockResolvedValue({ data: { task: vm.task, now: '2099-01-02', available: false } })
+  await vm.startAttempt()
+  expect(vm.phase).toBe('preview')
+  expect(vm.text).toBeNull()
+  expect(vm.blocked).toBe('任务已结束')
 })

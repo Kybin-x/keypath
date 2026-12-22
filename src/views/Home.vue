@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { NCard, NGrid, NGi, NButton, NTag, NEmpty, NSpin } from 'naive-ui'
 import { useUserStore } from '../stores/user'
 import { supabase, dbAvailable } from '../lib/supabase'
+import { serverClock } from '../lib/taskTime'
 import { localDay } from '../lib/records'
 
 const router = useRouter()
@@ -21,11 +22,12 @@ onMounted(async () => {
   try {
     const uid = user.user.id
     if (user.isStudent) {
-      const now = new Date().toISOString()
+      const clock = await serverClock()
+      const now = new Date(clock()).toISOString()
       const { data: ts } = await supabase.from('task_students').select('task_id').eq('student_id', uid)
       const ids = (ts || []).map(t => t.task_id)
       if (ids.length) {
-        const { data: tasks } = await supabase.from('tasks').select('*').in('id', ids).eq('status', 'open').lte('start_at', now).gte('deadline', now)
+        const { data: tasks } = await supabase.from('tasks').select('*').in('id', ids).eq('status', 'open').lte('start_at', now).gt('deadline', now)
         const { data: recs } = await supabase.from('task_records').select('task_id').eq('student_id', uid)
         const done = new Set((recs || []).map(r => r.task_id))
         pendingTasks.value = (tasks || []).filter(t => !done.has(t.id))
