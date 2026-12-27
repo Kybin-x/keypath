@@ -36,7 +36,7 @@ onMounted(async () => {
       supabase.from('users').select('id, name, student_no, class_id, avatar, role').eq('role', 'student'),
       supabase.from('classes').select('*'),
       supabase.from('practice_logs').select('user_id, kind, game, lang, cpm, wpm, accuracy, score, created_at').order('created_at', { ascending: false }).limit(5000),
-      supabase.from('task_records').select('student_id, lang, cpm, wpm, accuracy, submitted_at').order('submitted_at', { ascending: false }).limit(5000),
+      supabase.from('task_records').select('student_id, lang, cpm, wpm, accuracy, submitted_at').eq('completed', true).order('submitted_at', { ascending: false }).limit(5000),
       supabase.from('user_achievements').select('user_id'),
     ])
     users.value = u.data || []

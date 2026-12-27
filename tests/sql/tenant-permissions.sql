@@ -127,7 +127,7 @@ set local role anon;
 select set_config('request.headers','{"x-keypath-session":"test-student"}',true);
 select pg_temp.must_reject($cmd$insert into public.task_records(task_id,student_id) values ('00000000-0000-4000-8000-000000000041','00000000-0000-4000-8000-000000000021')$cmd$);
 insert into public.task_records(id,task_id,student_id) values ('00000000-0000-4000-8000-000000000081','00000000-0000-4000-8000-000000000041','00000000-0000-4000-8000-000000000021');
-select pg_temp.assert_true((select (payload->>'done')::boolean from public.task_live_progress where task_id='00000000-0000-4000-8000-000000000041'),'auto-submit updates board');
+select pg_temp.assert_true((select (payload->>'incomplete')::boolean from public.task_live_progress where task_id='00000000-0000-4000-8000-000000000041'),'partial auto-submit is incomplete on board');
 select set_config('request.headers','{"x-keypath-session":"test-a"}',true);
 select pg_temp.assert_true((public.fn_reset_password('00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000021')->>'ok')::boolean,'teacher can reset own student password');
 select set_config('request.headers','{"x-keypath-session":"test-student"}',true);
@@ -149,6 +149,25 @@ insert into public.tasks(title,teacher_id,text_id,deadline,status) values ('__pe
 update public.tasks set allow_pause=true where id='00000000-0000-4000-8000-000000000051';
 select pg_temp.assert_true((select allow_pause from public.tasks where id='00000000-0000-4000-8000-000000000051'),'task owner enables pause');
 select pg_temp.assert_true((select not allow_pause from public.tasks where title='__permission_draft'),'default pause disabled');
+reset role;
+-- Simulate registered attempts whose wall time includes a long pause.
+update public.tasks set target_cpm=60, duration_sec=60, start_at=now()-interval '1 hour' where id='00000000-0000-4000-8000-000000000051';
+do $$
+declare v record; attempt uuid; saved public.task_records%rowtype;
+begin
+ for v in select * from (values
+  (60,0,60,false,100),(75,0,60,false,100),(45,5,60,false,67.5),
+  (90,10,60,false,90),(30,0,5,true,null),(60,0,60,true,null),(50,0,50,false,null)
+ ) as samples(chars,errors,seconds,paused,expected) loop
+  attempt:=gen_random_uuid();
+  insert into keypath_private.task_attempts(id,task_id,student_id,started_at)
+   values(attempt,'00000000-0000-4000-8000-000000000051','00000000-0000-4000-8000-000000000021',now()-interval '5 minutes');
+  insert into public.task_records(id,task_id,student_id,correct_chars,errors,total_sec,ended_paused,score)
+   values(attempt,'00000000-0000-4000-8000-000000000051','00000000-0000-4000-8000-000000000021',v.chars,v.errors,v.seconds,v.paused,100)
+   returning * into saved;
+  perform pg_temp.assert_true(saved.score is not distinct from v.expected and saved.completed=(v.expected is not null),'grade sample '||v.chars);
+ end loop;
+end $$;
 reset role;
 select 'teacher publish, draft and assignment passed' result;
 rollback;

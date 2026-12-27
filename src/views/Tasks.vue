@@ -39,9 +39,10 @@ onMounted(async () => {
 
 function recsFor(id) { return myRecords.value.filter(r => r.task_id === id) }
 function bestFor(id) {
+  const rule = tasks.value.find(t => t.id === id)?.score_rule
   const rs = recsFor(id)
   if (!rs.length) return null
-  return rs.reduce((a, b) => Number(b.cpm) > Number(a.cpm) ? b : a)
+  return rs.reduce((a, b) => preferRecord(b, a, rule) ? b : a)
 }
 function isActive(t) {
   return taskState(t, now.value) === 'active'
@@ -55,8 +56,8 @@ function remain(t) {
   return d > 0 ? `剩 ${d} 天 ${h % 24} 小时` : `剩 ${h} 小时 ${Math.floor(ms % 3600000 / 60000)} 分`
 }
 
-const pending = computed(() => tasks.value.filter(t => isActive(t) && !recsFor(t.id).length))
-const doing = computed(() => tasks.value.filter(t => isActive(t) && recsFor(t.id).length))
+const pending = computed(() => tasks.value.filter(t => isActive(t) && (!bestFor(t.id) || bestFor(t.id).completed === false)))
+const doing = computed(() => tasks.value.filter(t => isActive(t) && bestFor(t.id) && bestFor(t.id).completed !== false))
 const upcoming = computed(() => tasks.value.filter(t => taskState(t, now.value) === 'upcoming'))
 const closed = computed(() => tasks.value.filter(t => taskState(t, now.value) === 'closed'))
 </script>
@@ -86,6 +87,7 @@ const closed = computed(() => tasks.value.filter(t => taskState(t, now.value) ==
 
 <script>
 // 内联子组件：任务卡片列表
+import { gradeLabel, preferRecord } from '../lib/taskGrade'
 import { defineComponent, h } from 'vue'
 import { NCard as Card, NTag as Tag, NButton as Btn, NEmpty as Empty } from 'naive-ui'
 import { RouterLink } from 'vue-router'
@@ -103,12 +105,12 @@ const TaskList = defineComponent({
             h('div', [
               h('div', { style: 'font-weight:700;font-size:16px' }, [
                 t.title + ' ',
-                h(Tag, { size: 'tiny', round: true }, () => `${Math.round(t.duration_sec / 60)} 分钟`),
+                h(Tag, { size: 'tiny', round: true }, () => `${Math.round(t.duration_sec / 60)} 分钟 · 满分 ${t.target_cpm} CPM`),
               ]),
               h('div', { style: 'font-size:12px;opacity:.6;margin-top:4px' },
                 `文稿：${t.texts?.title || '—'} ｜ ${props.remain(t)} ｜ 已提交 ${n} 次` + (t.note ? ` ｜ ${t.note}` : '')),
               best ? h('div', { style: 'font-size:13px;margin-top:4px' },
-                `最佳成绩：${Math.round(best.cpm)} CPM · ${best.accuracy}%`) : null,
+                `任务成绩：${gradeLabel(best)} · ${Math.round(best.cpm)} CPM · ${best.accuracy}%`) : null,
             ]),
             props.active && (t.allow_retry || n === 0)
               ? h(RouterLink, { to: `/tasks/${t.id}/run` }, () => h(Btn, { type: 'primary', size: 'small' }, () => n ? '再练一次' : '开始任务'))

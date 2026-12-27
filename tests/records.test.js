@@ -41,3 +41,11 @@ it('更换账号或无效数值时不把成绩写给其他学生', async () => {
   await expect(saveTaskRecord('task', { ...result, cpm: Infinity }, 'zh', options)).rejects.toThrow('无效')
   expect(from).not.toHaveBeenCalled()
 })
+it('暂停到截止保存未完成记录，不触发成就', async () => {
+  const insert = query({ data: { completed: false, score: null } })
+  from.mockReturnValue(insert)
+  const saved = await saveTaskRecord('task', { ...result, endedPaused: true, correctChars: 30 }, 'zh', options)
+  expect(insert.insert).toHaveBeenCalledWith(expect.objectContaining({ correct_chars: 30, ended_paused: true }))
+  expect(saved).toMatchObject({ saved: true, record: { completed: false }, unlocked: [] })
+  expect(from).toHaveBeenCalledTimes(1)
+})

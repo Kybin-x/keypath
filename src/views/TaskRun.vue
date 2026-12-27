@@ -6,6 +6,7 @@ import { NCard, NButton, NSpin, NSpace, NTag, useMessage } from 'naive-ui'
 import { supabase } from '../lib/supabase'
 import { useUserStore } from '../stores/user'
 import { saveTaskRecord } from '../lib/records'
+import { gradeLabel } from '../lib/taskGrade'
 import TypingEngine from '../components/TypingEngine.vue'
 import ResultCard from '../components/ResultCard.vue'
 import { vProtectCopy } from '../lib/protectCopy'
@@ -121,7 +122,8 @@ function onPauseChange(s, paused) {
 function broadcast(s, done, paused = false) {
   const row = { task_id: taskId, student_id: studentId,
     payload: { cpm: s.cpm, wpm: s.wpm, accuracy: s.accuracy, errors: s.errors,
-      chars: s.correctChars, paused, done: !!done }, updated_at: new Date().toISOString() }
+      chars: s.correctChars, paused, done: done && lastRec.value?.completed !== false,
+      incomplete: done && lastRec.value?.completed === false, score: done ? lastRec.value?.score : null }, updated_at: new Date().toISOString() }
   // 保持顺序，避免较早的进行中请求覆盖最后的完成状态。
   progressQueue = progressQueue.then(async () => {
     await supabase.from('task_live_progress').upsert(row, { onConflict: 'task_id,student_id' })
@@ -150,7 +152,7 @@ async function startAttempt() {
   } catch (e) { message.error(e.message); return }
   finally { starting.value = false }
   attemptLang = text.value?.lang || ''
-  comparison.value = lastRec.value ? { cpm: Math.round(lastRec.value.cpm), accuracy: Number(lastRec.value.accuracy) } : null
+  comparison.value = lastRec.value && lastRec.value.completed !== false ? { cpm: Number(lastRec.value.cpm), accuracy: Number(lastRec.value.accuracy) } : null
   result.value = null; unlocked.value = []; saveStatus.value = ''; saveError.value = ''
   phase.value = 'typing'
 }
@@ -172,8 +174,9 @@ async function submitResult() {
     lastRec.value = record
     saveStatus.value = 'saved'
     try { localStorage.removeItem(pendingKey) } catch { /* 保留备份也会以同一记录ID去重 */ }
-    broadcast(result.value, true)
-    message.success('成绩已提交')
+    broadcast({ ...result.value, ...record }, true)
+    if (record.completed === false) message.warning('未练满规定时长，本次不计分')
+    else message.success('成绩已提交')
   } catch (e) {
     saveStatus.value = 'error'; saveError.value = e.message || '网络连接失败'
     message.error('提交失败，请重试；本次成绩已保留')
@@ -191,18 +194,20 @@ async function submitResult() {
           <h2 style="margin-top:0">📋 {{ task.title }}</h2>
           <n-space style="margin-bottom: 12px">
             <n-tag round type="info">时长 {{ Math.round(task.duration_sec / 60) }} 分钟</n-tag>
+            <n-tag round>满分 {{ task.target_cpm }} CPM · 准确率 100%</n-tag>
             <n-tag round>{{ task.allow_pause ? '允许暂停，截止时间不变' : '不可暂停' }}</n-tag>
             <n-tag round>开始 {{ new Date(task.start_at).toLocaleString('zh-CN') }}</n-tag>
             <n-tag round type="warning">截止 {{ new Date(task.deadline).toLocaleString('zh-CN') }}</n-tag>
             <n-tag round>{{ task.allow_retry ? (task.score_rule === 'best' ? '可重复 · 取最高分' : '可重复 · 取最后一次') : '仅一次机会' }}</n-tag>
           </n-space>
+          <p>未练满规定时长或暂停到截止，本次记为未完成，不计分。</p>
           <p v-if="task.note" style="opacity:.75">{{ task.note }}</p>
           <p v-if="blocked" role="status">{{ blocked }}</p>
           <n-card v-if="text && !blocked" size="small" title="文稿预览" style="margin: 12px 0">
             <div v-protect-copy class="task-passage" style="max-height: 180px; overflow: auto; opacity: .8; line-height: 1.8">{{ text.content }}</div>
           </n-card>
           <div v-if="lastRec" style="font-size: 14px; margin-bottom: 12px">
-            上次成绩：<b>{{ Math.round(lastRec.cpm) }} CPM</b> · 准确率 {{ lastRec.accuracy }}%
+            上次记录：{{ gradeLabel(lastRec) }} · <b>{{ Math.round(lastRec.cpm) }} CPM</b> · 准确率 {{ lastRec.accuracy }}%
           </div>
           <n-space justify="center">
             <n-button type="primary" size="large" :loading="starting" :disabled="!text || !!blocked || !!loadError" @click="startAttempt">开始练习 ⏱</n-button>
@@ -222,7 +227,7 @@ async function submitResult() {
 
       <!-- 结果 -->
       <div v-else style="max-width: 560px; margin: 30px auto">
-        <ResultCard :result="result" :unlocked="unlocked" :saved="saveStatus === 'saved'"
+        <ResultCard :record="saveStatus === 'saved' ? lastRec : null" :result="result" :unlocked="unlocked" :saved="saveStatus === 'saved'"
           :save-status="saveStatus" :save-error="saveError" :retry-allowed="task.allow_retry && !blocked" :compare="comparison"
           @resubmit="submitResult" @retry="startAttempt" @close="router.push('/tasks')" />
       </div>

@@ -99,6 +99,6 @@ it('教师关闭暂停会立即恢复计时，暂停时仍可由任务截止强�
     await wrapper.get('.pause-toggle').trigger('click')
     await vi.advanceTimersByTimeAsync(10000)
     wrapper.vm.finish()
-    expect(wrapper.emitted('finish')[0][0]).toMatchObject({ durationSec: 3, typedChars: 1 })
+    expect(wrapper.emitted('finish')[0][0]).toMatchObject({ durationSec: 3, typedChars: 1, endedPaused: true })
   } finally { vi.useRealTimers() }
 })

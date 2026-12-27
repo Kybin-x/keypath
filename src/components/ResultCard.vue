@@ -4,6 +4,7 @@ import { computed } from 'vue'
 import { NCard, NButton, NTag, NSpace } from 'naive-ui'
 
 const props = defineProps({
+  record: Object,
   result: { type: Object, required: true },
   unlocked: { type: Array, default: () => [] },
   compare: { type: Object, default: null },  // 上次成绩对比
@@ -14,19 +15,23 @@ const props = defineProps({
 })
 defineEmits(['retry', 'close', 'resubmit'])
 
+const metrics = computed(() => props.record ?? props.result)
 const items = computed(() => [
-  { label: '速度 CPM', val: props.result.cpm, diff: props.compare ? props.result.cpm - props.compare.cpm : null },
-  { label: '速度 WPM', val: props.result.wpm },
-  { label: '准确率', val: props.result.accuracy + '%', diff: props.compare ? Math.round((props.result.accuracy - props.compare.accuracy) * 10) / 10 : null },
+  { label: '速度 CPM', val: metrics.value.cpm, diff: props.compare ? Number((metrics.value.cpm - props.compare.cpm).toFixed(2)) : null },
+  { label: '速度 WPM', val: metrics.value.wpm },
+  { label: '准确率', val: metrics.value.accuracy + '%', diff: props.compare ? Math.round((metrics.value.accuracy - props.compare.accuracy) * 10) / 10 : null },
   { label: '错误次数', val: props.result.errors },
   { label: '实际用时', val: props.result.activeSec + 's' },
-  { label: '总时长', val: props.result.durationSec + 's' },
+  { label: '计时时长', val: props.result.durationSec + 's' },
 ])
 </script>
 
 <template>
   <n-card class="result-card" :bordered="false">
-    <div class="title">🎉 本次成绩</div>
+    <div v-if="record?.completed === false" class="title">本次未完成，不计分</div>
+    <div v-else class="title">本次成绩 {{ record?.score != null ? Number(record.score) + ' 分' : '' }}</div>
+    <p v-if="record?.completed === false">未练满规定时长，以下数据仅供参考。</p>
+    <p v-else-if="record?.score != null">满分速度 {{ record.target_cpm }} CPM · 速度达标比例 × 准确率 × 100</p>
     <div class="grid">
       <div v-for="it in items" :key="it.label" class="cell">
         <div class="v">{{ it.val }}
@@ -45,7 +50,7 @@ const items = computed(() => [
       成绩尚未保存：{{ saveError }}
       <n-button type="warning" size="small" @click="$emit('resubmit')">重试提交</n-button>
     </div>
-    <div v-else-if="saveStatus === 'saved'" class="guest-tip">✅ 成绩已保存</div>
+    <div v-else-if="saveStatus === 'saved'" class="guest-tip">{{ record?.completed === false ? '未完成记录已保存' : '✅ 成绩已保存' }}</div>
     <div v-else-if="!saved" class="guest-tip">💡 访客模式成绩不会保存，使用学号登录即可记录成绩、解锁成就！</div>
     <n-space justify="center" style="margin-top: 16px">
       <n-button v-if="retryAllowed" type="primary" size="large" :disabled="!!saveStatus && saveStatus !== 'saved'" @click="$emit('retry')">再来一次</n-button>

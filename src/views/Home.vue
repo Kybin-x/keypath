@@ -28,7 +28,7 @@ onMounted(async () => {
       const ids = (ts || []).map(t => t.task_id)
       if (ids.length) {
         const { data: tasks } = await supabase.from('tasks').select('*').in('id', ids).eq('status', 'open').lte('start_at', now).gt('deadline', now)
-        const { data: recs } = await supabase.from('task_records').select('task_id').eq('student_id', uid)
+        const { data: recs } = await supabase.from('task_records').select('task_id').eq('completed', true).eq('student_id', uid)
         const done = new Set((recs || []).map(r => r.task_id))
         pendingTasks.value = (tasks || []).filter(t => !done.has(t.id))
       }

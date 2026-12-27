@@ -1,4 +1,5 @@
 <script setup>
+import { gradeLabel } from '../lib/taskGrade'
 // 个人中心：数据中心 + 键位分析 + 成就 + 打卡 + 个性化设置
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import {
@@ -63,7 +64,7 @@ const LANG_VIEWS = [
 const matchLang = r => langView.value === 'all' || r.lang === langView.value
 const trendData = computed(() => {
   const rows = [
-    ...taskRecs.value.filter(matchLang).map(r => ({ d: r.submitted_at, cpm: Number(r.cpm), acc: Number(r.accuracy), tag: '任务' })),
+    ...taskRecs.value.filter(r => r.completed !== false && matchLang(r)).map(r => ({ d: r.submitted_at, cpm: Number(r.cpm), acc: Number(r.accuracy), tag: '任务' })),
     ...logs.value.filter(r => r.kind === 'practice' && matchLang(r)).map(r => ({ d: r.created_at, cpm: Number(r.cpm), acc: Number(r.accuracy), tag: '练习' })),
   ].sort((a, b) => new Date(a.d) - new Date(b.d))
   return rows.slice(-60)
@@ -91,12 +92,12 @@ watch(trendData, () => nextTick(renderTrend))
 
 const bestStats = computed(() => {
   const practice = logs.value.filter(l => l.kind === 'practice' && matchLang(l))
-  const all = [...practice, ...taskRecs.value.filter(matchLang)]
+  const all = [...practice, ...taskRecs.value.filter(r => r.completed !== false && matchLang(r))]
   return {
     bestCpm: Math.round(Math.max(0, ...all.map(r => Number(r.cpm)))),
     bestWpm: Math.round(Math.max(0, ...all.map(r => Number(r.wpm || 0)))),
     bestAcc: all.length ? Math.max(0, ...all.map(r => Number(r.accuracy))).toFixed(1) : '0',
-    total: practice.length + taskRecs.value.filter(matchLang).length,
+    total: practice.length + taskRecs.value.filter(r => r.completed !== false && matchLang(r)).length,
     games: logs.value.filter(l => l.kind === 'game').length,
   }
 })
@@ -300,7 +301,7 @@ function fmtSec(s) { return s >= 3600 ? `${(s / 3600).toFixed(1)}h` : `${Math.ro
             <n-empty v-if="!taskRecs.length" description="还没有任务成绩" />
             <div v-for="r in [...taskRecs].reverse().slice(0, 20)" :key="r.id" class="rec-row">
               <span class="rec-title">{{ r.tasks?.title || '任务' }}</span>
-              <span>{{ Math.round(r.cpm) }} CPM</span>
+              <span>{{ gradeLabel(r) }}</span><span>{{ Math.round(r.cpm) }} CPM</span>
               <span>{{ r.accuracy }}%</span>
               <span class="rec-date">{{ new Date(r.submitted_at).toLocaleString('zh-CN') }}</span>
             </div>

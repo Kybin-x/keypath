@@ -1,4 +1,5 @@
 <script setup>
+import { preferRecord } from '../lib/taskGrade'
 // 任务实时大屏：全班学生卡片实时显示打字数据，名次随速度自动重排（FLIP 动画）
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -40,12 +41,11 @@ onMounted(async () => {
       }
     }
     // 已有提交（中途打开大屏也能看到完成者成绩）
-    const recs = await fetchAllRows(() => supabase.from('task_records').select('student_id, cpm, wpm, accuracy, errors').eq('task_id', taskId).order('submitted_at').order('id'))
+    const recs = await fetchAllRows(() => supabase.from('task_records').select('student_id, cpm, wpm, accuracy, errors, completed, score, submitted_at').eq('task_id', taskId).order('submitted_at').order('id'))
     for (const r of recs || []) {
       const s = students.value[r.student_id]
       if (!s) continue
-      if (Number(r.cpm) >= s.cpm) Object.assign(s, { cpm: Math.round(r.cpm), wpm: Math.round(r.wpm), accuracy: Number(r.accuracy), errors: r.errors })
-      s.done = true; s.started = true
+      showResult(s, r)
     }
 
     await refreshProgress()
@@ -54,6 +54,14 @@ onMounted(async () => {
   } finally { loading.value = false }
 })
 
+function showResult(s, r) {
+  if (preferRecord(r, s.record, task.value.score_rule)) s.record = r
+  const chosen = s.record
+  Object.assign(s, { cpm: Math.round(chosen.cpm), wpm: Math.round(chosen.wpm),
+    accuracy: Number(chosen.accuracy), errors: chosen.errors, score: chosen.score,
+    incomplete: chosen.completed === false, done: chosen.completed !== false,
+    started: true, typing: false, paused: false })
+}
 async function refreshProgress() {
   if (polling || disposed) return
   polling = true
@@ -63,10 +71,16 @@ async function refreshProgress() {
     for (const row of data || []) {
       const s = students.value[row.student_id]
       const p = row.payload
-      if (!s || !p) continue
+      if (!s || !p || s.lastTs === Date.parse(row.updated_at)) continue
+      if (s.record && Date.parse(row.updated_at) < Date.parse(s.record.submitted_at)) continue
+      if (p.incomplete || p.done) {
+        showResult(s, { ...p, completed: !p.incomplete, submitted_at: row.updated_at })
+        s.lastTs = Date.parse(row.updated_at)
+        continue
+      }
       Object.assign(s, {
         cpm: Math.round(p.cpm), wpm: Math.round(p.wpm), accuracy: p.accuracy,
-        errors: p.errors, chars: p.chars, done: p.done || s.done,
+        errors: p.errors, chars: p.chars, incomplete: false, score: null,
         lastTs: new Date(row.updated_at).getTime(), started: true, typing: !p.done, paused: !!p.paused && !p.done,
       })
     }
@@ -79,14 +93,16 @@ onBeforeUnmount(() => {
 })
 
 const sorted = computed(() => {
-  void now.value
+  const expired = task.value && (task.value.status === 'closed' || now.value >= Date.parse(task.value.deadline))
   const arr = Object.entries(students.value).map(([sid, s]) => ({
     sid, ...s,
+    incomplete: s.incomplete || (expired && s.typing && !s.done),
+    ...(expired && s.typing && s.record ? { ...s.record, typing: false, incomplete: s.record.completed === false } : {}),
     idle: s.typing && !s.paused && s.lastTs && Date.now() - s.lastTs > 8000,
     pct: textLen.value ? Math.min(100, Math.round((s.chars || 0) / textLen.value * 100)) : 0,
   }))
   // 已开始的按速度降序；未开始的排最后
-  arr.sort((a, b) => (b.started - a.started) || (b.cpm - a.cpm) || (b.accuracy - a.accuracy))
+  arr.sort((a, b) => (Number(!!a.incomplete) - Number(!!b.incomplete)) || (b.started - a.started) || (b.cpm - a.cpm) || (b.accuracy - a.accuracy))
   return arr
 })
 const startedCount = computed(() => sorted.value.filter(s => s.started).length)
@@ -119,14 +135,15 @@ const medal = i => ['🥇', '🥈', '🥉'][i] || (i + 1)
 
       <TransitionGroup name="rank" tag="div" class="card-grid">
         <div v-for="(s, i) in sorted" :key="s.sid" class="stu-card"
-          :class="{ top3: i < 3 && s.started, waiting: !s.started, done: s.done && !s.typing, idle: s.idle }">
-          <div class="c-rank">{{ s.started ? medal(i) : '—' }}</div>
+          :class="{ top3: i < 3 && s.started && !s.incomplete, waiting: !s.started, done: s.done && !s.typing, idle: s.idle }">
+          <div class="c-rank">{{ s.started && !s.incomplete ? medal(i) : '—' }}</div>
           <img class="c-avatar" :src="avatarUrl(s.avatar, s.name)" :alt="s.name" />
           <div class="c-name">{{ s.name }}</div>
           <div class="c-cpm"><b>{{ s.cpm || 0 }}</b><small>CPM</small></div>
           <div class="c-status">
-            <span v-if="!s.started" class="st gray">未开始</span>
-            <span v-else-if="s.done && !s.typing" class="st green">✅ 已完成</span>
+            <span v-if="s.incomplete" class="st orange">未完成</span>
+            <span v-else-if="!s.started" class="st gray">未开始</span>
+            <span v-else-if="s.done && !s.typing" class="st green">✅ {{ s.score == null ? '已完成' : s.score + ' 分' }}</span>
             <span v-else-if="s.paused" class="st orange">⏸ 已暂停</span>
             <span v-else-if="s.idle" class="st orange">暂未输入</span>
             <span v-else class="st blue typing-dot">⌨️ 输入中</span>

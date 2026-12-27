@@ -1,0 +1,17 @@
+// 旧成绩未设置满分标准，同类记录沿用原来的速度排序。
+export function compareGrade(a, b) {
+  return Number(b.completed !== false) - Number(a.completed !== false)
+    || Number(b.score ?? -1) - Number(a.score ?? -1)
+    || Number(b.cpm) - Number(a.cpm)
+    || Number(b.accuracy) - Number(a.accuracy)
+}
+export function preferRecord(candidate, current, rule) {
+  if (!current) return true
+  if ((candidate.completed === false) !== (current.completed === false)) return candidate.completed !== false
+  if (rule === 'last' || candidate.completed === false) return Date.parse(candidate.submitted_at) >= Date.parse(current.submitted_at)
+  return compareGrade(candidate, current) < 0
+}
+export function gradeLabel(r) {
+  if (r.completed === false) return '未完成'
+  return r.score == null ? '未评分' : Number(r.score) + ' 分'
+}

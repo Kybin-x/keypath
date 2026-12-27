@@ -43,6 +43,7 @@ export async function saveTaskRecord(taskId, result, lang = '', { id = crypto.ra
   const wpm = Math.min(result.wpm || 0, 200)
   const row = {
     id, task_id: taskId, student_id: u.user.id, lang,
+    correct_chars: result.correctChars ?? null, ended_paused: result.endedPaused === true,
     cpm, wpm, accuracy: result.accuracy,
     duration_sec: result.activeSec, total_sec: result.durationSec, errors: result.errors,
   }
@@ -56,6 +57,7 @@ export async function saveTaskRecord(taskId, result, lang = '', { id = crypto.ra
   if (error) throw error
   if (!data) throw new Error('未收到成绩保存确认，请重试提交')
   let unlocked = []
+  if (data.completed === false) return { saved: true, record: data, unlocked }
   try { unlocked = await evaluateAchievements({ kind: 'task', result, taskId, lang }) }
   catch { /* 附属成就服务失败不能把已经入库的成绩标记为失败 */ }
   return { saved: true, record: data, unlocked }
@@ -108,7 +110,7 @@ export async function evaluateAchievements({ kind, result = {}, taskId = null, l
       case 'slow_start': ok = kind === 'practice' && lang === 'zh' && (result.cpm || 0) > 0 && (result.cpm || 0) < Number(a.threshold); break
       case 'retry': {
         if (kind === 'task' && taskId) {
-          const { count } = await supabase.from('task_records').select('id', { count: 'exact', head: true }).eq('task_id', taskId).eq('student_id', uid)
+          const { count } = await supabase.from('task_records').select('id', { count: 'exact', head: true }).eq('completed', true).eq('task_id', taskId).eq('student_id', uid)
           ok = (count || 0) >= Number(a.threshold)
         }
         break
@@ -119,7 +121,7 @@ export async function evaluateAchievements({ kind, result = {}, taskId = null, l
         const { data: ts } = await supabase.from('task_students').select('task_id').eq('student_id', uid)
         if (!ts?.length) break
         const ids = ts.map(t => t.task_id)
-        const { data: recs } = await supabase.from('task_records').select('task_id').eq('student_id', uid).in('task_id', ids)
+        const { data: recs } = await supabase.from('task_records').select('task_id').eq('completed', true).eq('student_id', uid).in('task_id', ids)
         ok = new Set((recs || []).map(r => r.task_id)).size >= ids.length
         break
       }

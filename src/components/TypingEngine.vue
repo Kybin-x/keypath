@@ -104,6 +104,7 @@ function noteActivity() {
 // 接收一串新输入的字符（普通按键 1 个；中文上屏可能多个）
 function consume(chars) {
   if (paused.value || finished.value || !chars) return
+  if (started.value && props.durationSec > 0 && Date.now() - startTs >= props.durationSec * 1000) return finish()
   startTimer()
   noteApplyChars(chars)
   emit('progress', stats())
@@ -237,7 +238,13 @@ function finish() {
   if (finished.value) return
   finished.value = true
   clearInterval(timer)
-  emit('finish', stats())
+  if (started.value && !paused.value && props.durationSec > 0) {
+    // 定时器轮询可能稍晚触发，按实际计时截止点结算，不把轮询延迟算入用时。
+    elapsed.value = Math.min(props.durationSec, (Date.now() - startTs) / 1000)
+  }
+  const result = stats()
+  if (props.durationSec > 0) result.durationSec = Math.floor(elapsed.value * 1000) / 1000
+  emit('finish', { ...result, endedPaused: paused.value })
 }
 
 defineExpose({ reset, focus, finish, stats })
