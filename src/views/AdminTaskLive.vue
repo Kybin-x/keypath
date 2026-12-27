@@ -67,7 +67,7 @@ async function refreshProgress() {
       Object.assign(s, {
         cpm: Math.round(p.cpm), wpm: Math.round(p.wpm), accuracy: p.accuracy,
         errors: p.errors, chars: p.chars, done: p.done || s.done,
-        lastTs: new Date(row.updated_at).getTime(), started: true, typing: !p.done,
+        lastTs: new Date(row.updated_at).getTime(), started: true, typing: !p.done, paused: !!p.paused && !p.done,
       })
     }
   } finally { polling = false }
@@ -82,7 +82,7 @@ const sorted = computed(() => {
   void now.value
   const arr = Object.entries(students.value).map(([sid, s]) => ({
     sid, ...s,
-    idle: s.typing && s.lastTs && Date.now() - s.lastTs > 8000,
+    idle: s.typing && !s.paused && s.lastTs && Date.now() - s.lastTs > 8000,
     pct: textLen.value ? Math.min(100, Math.round((s.chars || 0) / textLen.value * 100)) : 0,
   }))
   // 已开始的按速度降序；未开始的排最后
@@ -127,7 +127,8 @@ const medal = i => ['🥇', '🥈', '🥉'][i] || (i + 1)
           <div class="c-status">
             <span v-if="!s.started" class="st gray">未开始</span>
             <span v-else-if="s.done && !s.typing" class="st green">✅ 已完成</span>
-            <span v-else-if="s.idle" class="st orange">⏸ 暂停中</span>
+            <span v-else-if="s.paused" class="st orange">⏸ 已暂停</span>
+            <span v-else-if="s.idle" class="st orange">暂未输入</span>
             <span v-else class="st blue typing-dot">⌨️ 输入中</span>
           </div>
           <div class="c-acc">{{ s.accuracy || 0 }}<small>%</small></div>

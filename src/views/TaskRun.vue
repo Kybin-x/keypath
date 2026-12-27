@@ -114,10 +114,14 @@ function subscribeTask() {
 // 学生仅能写入自己的进度，教师仅能读取自己任务的大屏。
 let lastSend = 0
 let progressQueue = Promise.resolve()
-function broadcast(s, done) {
+function onPauseChange(s, paused) {
+  lastSend = Date.now()
+  broadcast(s, false, paused)
+}
+function broadcast(s, done, paused = false) {
   const row = { task_id: taskId, student_id: studentId,
     payload: { cpm: s.cpm, wpm: s.wpm, accuracy: s.accuracy, errors: s.errors,
-      chars: s.correctChars, done: !!done }, updated_at: new Date().toISOString() }
+      chars: s.correctChars, paused, done: !!done }, updated_at: new Date().toISOString() }
   // 保持顺序，避免较早的进行中请求覆盖最后的完成状态。
   progressQueue = progressQueue.then(async () => {
     await supabase.from('task_live_progress').upsert(row, { onConflict: 'task_id,student_id' })
@@ -187,6 +191,7 @@ async function submitResult() {
           <h2 style="margin-top:0">📋 {{ task.title }}</h2>
           <n-space style="margin-bottom: 12px">
             <n-tag round type="info">时长 {{ Math.round(task.duration_sec / 60) }} 分钟</n-tag>
+            <n-tag round>{{ task.allow_pause ? '允许暂停，截止时间不变' : '不可暂停' }}</n-tag>
             <n-tag round>开始 {{ new Date(task.start_at).toLocaleString('zh-CN') }}</n-tag>
             <n-tag round type="warning">截止 {{ new Date(task.deadline).toLocaleString('zh-CN') }}</n-tag>
             <n-tag round>{{ task.allow_retry ? (task.score_rule === 'best' ? '可重复 · 取最高分' : '可重复 · 取最后一次') : '仅一次机会' }}</n-tag>
@@ -212,7 +217,7 @@ async function submitResult() {
           <h2 style="margin:0">{{ task.title }}</h2>
           <n-button size="small" @click="phase = 'preview'">放弃本次</n-button>
         </n-space>
-        <TypingEngine ref="engine" :text="text.content" :duration-sec="task.duration_sec" prevent-paste :loop="true" :show-pinyin="task.show_pinyin !== false" @finish="onFinish" @progress="onProgress" />
+        <TypingEngine ref="engine" :allow-pause="task.allow_pause === true" @pause-change="onPauseChange" :text="text.content" :duration-sec="task.duration_sec" prevent-paste :loop="true" :show-pinyin="task.show_pinyin !== false" @finish="onFinish" @progress="onProgress" />
       </div>
 
       <!-- 结果 -->

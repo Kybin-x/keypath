@@ -12,11 +12,12 @@ const props = defineProps({
   loop: { type: Boolean, default: true },     // 短文循环
   showKeyboard: { type: Boolean, default: true },
   showPinyin: { type: Boolean, default: true },
+  allowPause: { type: Boolean, default: false },
   autoFocus: { type: Boolean, default: true },
   preventPaste: { type: Boolean, default: false }, // 课堂任务禁止粘贴、拖入，正常输入法不受限制
   meanings: { type: Object, default: null }, // {word: 中文释义}，打完单词后浮现
 })
-const emit = defineEmits(['finish', 'progress'])
+const emit = defineEmits(['finish', 'progress', 'pause-change'])
 
 const settings = useSettingsStore()
 const inputEl = ref(null)
@@ -35,6 +36,8 @@ const composing = ref(false)
 const compBuffer = ref('')
 const focused = ref(false)
 
+const paused = ref(false)
+let pausedAt = 0
 let timer = null
 let lastKeyTs = 0
 let startTs = 0
@@ -43,6 +46,7 @@ const baseText = computed(() => props.text.replace(/\r\n/g, '\n').replace(/\s+$/
 const fullTarget = ref('')
 
 function reset() {
+  paused.value = false; composing.value = false
   started.value = false; finished.value = false
   pos.value = 0; typedStates.value = []
   errorsTotal.value = 0; correctTotal.value = 0; typedTotal.value = 0
@@ -55,13 +59,37 @@ function reset() {
 watch(baseText, reset)
 onBeforeUnmount(() => clearInterval(timer))
 
-function focus() { inputEl.value?.focus() }
+function focus() { if (!paused.value) inputEl.value?.focus() }
+
+function pause() {
+  if (!props.allowPause || !started.value || finished.value || paused.value) return
+  pausedAt = Date.now()
+  elapsed.value = (pausedAt - startTs) / 1000
+  if (props.durationSec > 0 && elapsed.value >= props.durationSec) return finish()
+  paused.value = true
+  composing.value = false
+  compBuffer.value = ''
+  if (inputEl.value) inputEl.value.value = ''
+  emit('pause-change', stats(), true)
+}
+function resume() {
+  if (!paused.value || finished.value) return
+  const gap = Date.now() - pausedAt
+  startTs += gap
+  lastKeyTs += gap
+  paused.value = false
+  emit('pause-change', stats(), false)
+  nextTick(focus)
+}
+watch(() => props.allowPause, allowed => { if (!allowed) resume() })
+
 
 function startTimer() {
   if (started.value) return
   started.value = true
   startTs = Date.now(); lastKeyTs = startTs
   timer = setInterval(() => {
+    if (paused.value) return
     elapsed.value = (Date.now() - startTs) / 1000
     if (props.durationSec > 0 && elapsed.value >= props.durationSec) finish()
   }, 200)
@@ -75,7 +103,7 @@ function noteActivity() {
 
 // 接收一串新输入的字符（普通按键 1 个；中文上屏可能多个）
 function consume(chars) {
-  if (finished.value || !chars) return
+  if (paused.value || finished.value || !chars) return
   startTimer()
   noteApplyChars(chars)
   emit('progress', stats())
@@ -131,7 +159,7 @@ function noteApplyChars(chars) {
 }
 
 function onKeydown(e) {
-  if (finished.value) return
+  if (paused.value || finished.value) return
   if (e.key === 'Backspace' && !composing.value) {
     e.preventDefault()
     if (pos.value > windowStart.value) {
@@ -163,20 +191,20 @@ function isBlockedTransfer(e) {
   return props.preventPaste && /^(insertFromPaste|insertFromDrop)/.test(e.inputType || '')
 }
 function onBeforeInput(e) {
-  if (isBlockedTransfer(e)) e.preventDefault()
+  if (paused.value || isBlockedTransfer(e)) e.preventDefault()
 }
 function onTransfer(e) {
   if (props.preventPaste) e.preventDefault()
 }
 
 function onInput(e) {
-  if (isBlockedTransfer(e)) { e.target.value = ''; return }
+  if (paused.value || isBlockedTransfer(e)) { e.target.value = ''; return }
   if (composing.value) { compBuffer.value = e.target.value; return }
   const v = e.target.value
   if (v) consume(stripAutoPair(v))
   e.target.value = ''
 }
-function onCompStart() { composing.value = true }
+function onCompStart() { if (!paused.value) composing.value = true }
 function onCompEnd(e) {
   composing.value = false
   const v = e.target.value
@@ -299,29 +327,32 @@ const pinyinHints = computed(() => {
       <div class="stat"><span class="label">准确率</span><span class="val">{{ live.accuracy }}%</span></div>
       <div class="stat"><span class="label">错误</span><span class="val err">{{ live.errors }}</span></div>
       <div class="stat" v-if="loops"><span class="label">循环</span><span class="val">×{{ loops + 1 }}</span></div>
+      <button v-if="allowPause && !finished" type="button" class="pause-toggle" :disabled="!started"
+        @mousedown.prevent @click.stop="paused ? resume() : pause()">{{ paused ? '继续练习' : '暂停' }}</button>
     </div>
+    <div v-if="paused" class="paused-note" role="status">练习已暂停，任务截止时间不变</div>
 
     <!-- 包装层：ghost-input 放在 textarea-wrap 的外部同级，防止 IME 触发内部滚动 -->
-    <div class="textarea-outer">
+    <div v-show="!paused" class="textarea-outer">
       <div ref="textBox" class="textarea-wrap" :style="{ fontSize: settings.fontPx + 'px', fontFamily: settings.fontFamily, lineHeight: settings.lineHeight, ...(kbVisible && showKeyboard && !isZh ? { maxHeight: '26vh', minHeight: '80px', paddingBottom: '120px' } : {}) }">
         <span v-for="c in view" :key="c.idx" class="ch" :class="[c.state, { nl: c.nl }]">{{ c.ch }}</span>
         <div v-if="!focused && !finished" class="focus-hint">点击此处开始打字</div>
         <div v-if="composing && compBuffer" class="ime-buffer">{{ compBuffer }}</div>
       </div>
       <!-- ghost-input 与 textarea-wrap 同级，覆盖在上方捕获键盘事件，但不在滚动容器内 -->
-      <input ref="inputEl" class="ghost-input" aria-label="打字输入区" autocomplete="off" autocapitalize="off" spellcheck="false"
+      <input ref="inputEl" :disabled="paused" class="ghost-input" aria-label="打字输入区" autocomplete="off" autocapitalize="off" spellcheck="false"
         @beforeinput="onBeforeInput"
         @keydown="onKeydown" @input="onInput" @compositionstart="onCompStart" @compositionend="onCompEnd"
         @focus="focused = true" @blur="focused = false" />
     </div>
     <Transition name="meaning">
-      <div v-if="flash" :key="flash.id" class="meaning-flash">
+      <div v-if="flash && !paused" :key="flash.id" class="meaning-flash">
         <span class="mf-word">{{ flash.word }}</span><span class="mf-sep">·</span><span class="mf-meaning">{{ flash.meaning }}</span>
       </div>
     </Transition>
 
     <!-- 中文：拼音提示条居中，含学生本地开关 -->
-    <template v-if="showKeyboard && isZh">
+    <template v-if="!paused && showKeyboard && isZh">
       <div v-if="localPinyinVisible && pinyinHints.length" class="py-bar">
         <div class="py-hints">
           <span v-for="(h, i) in pinyinHints" :key="i" class="py-hint">
@@ -337,7 +368,7 @@ const pinyinHints = computed(() => {
     </template>
 
     <!-- 英文/键位：折叠按钮 + 键盘 -->
-    <template v-if="showKeyboard && !isZh">
+    <template v-if="!paused && showKeyboard && !isZh">
       <div class="kb-bar">
         <div class="kb-spacer" />
         <button class="kb-toggle" @click.stop="kbVisible = !kbVisible">
@@ -350,6 +381,10 @@ const pinyinHints = computed(() => {
 </template>
 
 <style scoped>
+.pause-toggle { margin-left:auto; cursor:pointer; font:inherit; color:var(--kp-primary); background:transparent; border:1px solid currentColor; padding:6px 16px; border-radius:8px; }
+.pause-toggle:disabled { opacity:.5; cursor:default; }
+.paused-note { padding:72px 12px; text-align:center; background:rgba(127,127,127,.08); border-radius:12px; }
+
 .engine { user-select: none; }
 .statbar { display: flex; gap: 24px; flex-wrap: wrap; padding: 12px 18px; border-radius: 12px;
   background: rgba(127,127,127,.08); margin-bottom: 16px; }

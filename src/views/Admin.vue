@@ -537,7 +537,7 @@ function newTask() {
     title: '', note: '', text_id: null,
     range: [Date.now(), Date.now() + 7 * 86400000],
     duration_min: 5, allow_retry: true, score_rule: 'best', status: 'open',
-    show_pinyin: true, class_ids: [], excluded: [],
+    allow_pause: false, show_pinyin: true, class_ids: [], excluded: [],
   }
   showTask.value = true
 }
@@ -554,7 +554,7 @@ async function editTask(t) {
     range: [new Date(t.start_at).getTime(), new Date(t.deadline).getTime()],
     duration_min: Math.round(t.duration_sec / 60),
     allow_retry: t.allow_retry, score_rule: t.score_rule, status: t.status,
-    show_pinyin: t.show_pinyin !== false, class_ids, excluded,
+    allow_pause: t.allow_pause === true, show_pinyin: t.show_pinyin !== false, class_ids, excluded,
   }
   showTask.value = true
 }
@@ -568,7 +568,7 @@ async function saveTask() {
   const fields = {
     title: f.title, note: f.note, text_id: f.text_id, teacher_id: f.id ? tasks.value.find(t => t.id === f.id)?.teacher_id : user.user.id,
     start_at: new Date(f.range[0]).toISOString(), deadline: new Date(f.range[1]).toISOString(),
-    duration_sec: f.duration_min * 60, allow_retry: f.allow_retry, score_rule: f.score_rule, status: f.status, show_pinyin: f.show_pinyin,
+    duration_sec: f.duration_min * 60, allow_retry: f.allow_retry, score_rule: f.score_rule, status: f.status, show_pinyin: f.show_pinyin, allow_pause: f.allow_pause,
   }
   let taskId
   if (f.id) {
@@ -1042,7 +1042,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
                   <n-tag size="tiny" round :type="taskTag(t)[1]" style="margin-left: 8px">{{ taskTag(t)[0] }}</n-tag>
                   <div style="font-size:12px;opacity:.6;margin-top:4px">
                     {{ new Date(t.start_at).toLocaleString('zh-CN') }} ~ {{ new Date(t.deadline).toLocaleString('zh-CN') }}
-                    ｜ {{ Math.round(t.duration_sec / 60) }} 分钟 ｜ {{ t.score_rule === 'best' ? '取最高分' : '取最后一次' }}
+                    ｜ {{ Math.round(t.duration_sec / 60) }} 分钟 ｜ {{ t.allow_pause ? '允许暂停' : '不可暂停' }} ｜ {{ t.score_rule === 'best' ? '取最高分' : '取最后一次' }}
                     ｜ 提交 {{ records.filter(r => r.task_id === t.id).length }} 次
                   </div>
                 </div>
@@ -1104,7 +1104,12 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
                 <n-input-number v-model:value="taskForm.duration_min" :min="1" :max="60" style="width: 110px"><template #suffix>分钟</template></n-input-number>
                 <span style="margin-left:12px">拼音提示</span>
                 <n-switch v-model:value="taskForm.show_pinyin" />
-                <span style="margin-left:12px">允许重复提交</span>
+                <span style="margin-left:12px">允许暂停</span>
+                <n-switch v-model:value="taskForm.allow_pause" aria-label="允许暂停" />
+              </n-space>
+              <div v-if="taskForm.allow_pause" style="font-size:13px;opacity:.7">暂停时隐藏文稿并停止练习倒计时，任务截止时间不变。</div>
+              <n-space align="center">
+                <span>允许重复提交</span>
                 <n-switch v-model:value="taskForm.allow_retry" />
                 <n-radio-group v-model:value="taskForm.score_rule" size="small" :disabled="!taskForm.allow_retry">
                   <n-radio-button value="best">取最高分</n-radio-button>
