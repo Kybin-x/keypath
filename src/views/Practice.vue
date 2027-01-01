@@ -1,12 +1,13 @@
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import {
   NCard, NTabs, NTabPane, NButton, NTag, NSelect, NInput, NInputNumber, NModal, NSpace, NUpload,
   NRadioGroup, NRadioButton, useMessage, NEmpty,
 } from 'naive-ui'
 import { useUserStore } from '../stores/user'
 import { supabase, dbAvailable } from '../lib/supabase'
-import { KEY_DRILLS, LOCAL_TEXTS } from '../data/texts'
+import KeyDrills from '../components/KeyDrills.vue'
+import { LOCAL_TEXTS } from '../data/texts'
 import { getGameWords } from '../lib/gameWords'
 import { saveLog } from '../lib/records'
 import TypingEngine from '../components/TypingEngine.vue'
@@ -54,12 +55,6 @@ const categories = computed(() => [...new Set(texts.value.map(t => t.category).f
 const filteredTexts = computed(() => texts.value
   .filter(t => langFilter.value === 'all' || t.lang === langFilter.value)
   .filter(t => catFilter.value === 'all' || t.category === catFilter.value))
-
-const drillCats = computed(() => {
-  const cats = {}
-  for (const d of KEY_DRILLS) (cats[d.cat] ||= []).push(d)
-  return cats
-})
 
 function startDrill(d) {
   // 键位练习语言归类：数字/符号类不计入速度成就，字母类按英文轨
@@ -209,35 +204,36 @@ const DIFF = ['', '初级', '中级', '高级']
 <template>
   <div>
     <!-- 选择阶段 -->
-    <template v-if="phase === 'pick'">
-      <h2 style="margin-top:0">⌨️ 打字练习</h2>
-      <n-card size="small" style="margin-bottom:16px">
-        <n-space align="center">
-          <span style="font-weight:600">练习时长：</span>
-          <n-radio-group v-model:value="duration">
-            <n-radio-button v-for="d in DURATIONS" :key="d.value" :value="d.value">{{ d.label }}</n-radio-button>
-          </n-radio-group>
+    <div v-if="phase === 'pick'" class="picker">
+      <h2>⌨️ 打字练习</h2>
+      <n-card size="small" class="time-panel">
+        <div class="time-row">
+          <strong>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
+            </svg>
+            练习时长
+          </strong>
+          <div class="times" role="group" aria-label="练习时长">
+            <button v-for="d in DURATIONS" :key="d.value" type="button" :aria-pressed="duration === d.value"
+              @click="duration = d.value">{{ d.label }}</button>
+          </div>
           <n-input-number v-if="duration === -1" v-model:value="customMin" :min="1" :max="120" style="width: 130px">
             <template #suffix>分钟</template>
           </n-input-number>
-          <span style="opacity:.55;font-size:13px">短文稿会在计时内自动循环</span>
-        </n-space>
+          <span class="time-hint">{{ effectiveDuration ? '计时结束前，练习内容会自动循环' : '打完即结束，也可以提前结束' }}</span>
+        </div>
       </n-card>
 
-      <n-card>
-      <n-tabs type="line" size="large" :pane-style="{ paddingTop: '14px' }">
-        <n-tab-pane name="drill" tab="🎹 键位练习">
-          <div v-for="(list, cat) in drillCats" :key="cat" style="margin-bottom: 18px">
-            <h3 style="margin: 6px 0 10px">{{ cat }}</h3>
-            <n-space>
-              <n-card v-for="d in list" :key="d.key" size="small" hoverable class="drill-card" @click="startDrill(d)">
-                {{ d.title }}
-              </n-card>
-            </n-space>
-          </div>
+      <n-card class="practice-panel" :content-style="{ padding: 'var(--panel-pad, 16px 24px 20px)' }">
+      <n-tabs type="line" size="large" :pane-style="{ paddingTop: '18px' }">
+        <n-tab-pane name="drill">
+          <template #tab><span class="full-label">🎹 键位练习</span><span class="short-label">键位</span></template>
+          <KeyDrills @start="startDrill" />
         </n-tab-pane>
 
-        <n-tab-pane name="words" tab="🔤 单词练习">
+        <n-tab-pane name="words">
+          <template #tab><span class="full-label">🔤 单词练习</span><span class="short-label">单词</span></template>
           <div class="word-practice-wrap">
             <!-- 语言选择 -->
             <div class="lang-row">
@@ -282,8 +278,9 @@ const DIFF = ['', '初级', '中级', '高级']
           </div>
         </n-tab-pane>
 
-        <n-tab-pane name="text" tab="📄 文稿练习">
-          <n-space style="margin-bottom: 14px" align="center">
+        <n-tab-pane name="text">
+          <template #tab><span class="full-label">📄 文稿练习</span><span class="short-label">文稿</span></template>
+          <div class="text-filters">
             <n-radio-group v-model:value="langFilter" size="small">
               <n-radio-button value="all">全部</n-radio-button>
               <n-radio-button value="zh">中文</n-radio-button>
@@ -294,7 +291,7 @@ const DIFF = ['', '初级', '中级', '高级']
               <n-radio-button value="all">全部分类</n-radio-button>
               <n-radio-button v-for="c in categories" :key="c" :value="c">{{ c }}</n-radio-button>
             </n-radio-group>
-          </n-space>
+          </div>
           <div class="text-grid">
             <n-card v-for="t in filteredTexts" :key="t.id" size="small" hoverable @click="startText(t)" class="text-card">
               <div class="tc-title">{{ t.title }}</div>
@@ -308,7 +305,8 @@ const DIFF = ['', '初级', '中级', '高级']
           </div>
         </n-tab-pane>
 
-        <n-tab-pane name="mine" tab="✏️ 自定义文稿">
+        <n-tab-pane name="mine">
+          <template #tab><span class="full-label">✏️ 自定义文稿</span><span class="short-label">自定义</span></template>
           <n-button type="primary" @click="showCustom = true" style="margin-bottom: 14px">＋ 新建 / 上传文稿</n-button>
           <div class="text-grid" v-if="myTexts.length">
             <n-card v-for="t in myTexts" :key="t.id" size="small" hoverable class="text-card">
@@ -324,7 +322,7 @@ const DIFF = ['', '初级', '中级', '高级']
         </n-tab-pane>
       </n-tabs>
       </n-card>
-    </template>
+    </div>
 
     <!-- 打字阶段 -->
     <template v-else-if="phase === 'typing'">
@@ -370,10 +368,47 @@ const DIFF = ['', '初级', '中级', '高级']
 </template>
 
 <style scoped>
-.drill-card { cursor: pointer; font-weight: 600; }
-.drill-card:hover { color: var(--kp-primary); }
-.text-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
-.text-card { cursor: pointer; }
+.picker { container-type: inline-size; max-width: 1320px; margin-inline: auto; }
+.picker h2 { margin: 0 0 14px; }
+.short-label { display: none; }
+@container (max-width: 450px) {
+  .short-label { display: inline; }
+  .full-label { display: none; }
+}
+@media (max-height: 830px) {
+  .picker h2 { margin-bottom: 8px; }
+  .picker .time-panel { margin-bottom: 10px; }
+  .practice-panel { --panel-pad: 4px 20px 14px; }
+}
+.time-panel, .practice-panel { border-radius: 14px; }
+.time-panel { margin-bottom: 14px; }
+.time-row, .time-row strong, .times, .text-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.time-row { gap: 10px 18px; }
+.time-row svg { color: var(--kp-primary); }
+.time-hint { margin-left: auto; font-size: 13px; opacity: .7; }
+.times { gap: 5px; }
+.times button {
+  background: rgba(127,127,150,.08); border: none; border-radius: 8px;
+  font: inherit; font-weight: 500; color: inherit; padding: 6px 15px; cursor: pointer;
+}
+.times button:hover { box-shadow: inset 0 0 0 1px var(--kp-primary); }
+.times button[aria-pressed=true] { background: var(--kp-primary); color: white; }
+.text-filters { margin-bottom: 14px; gap: 12px; }
+.text-filters :deep(.n-radio-group) { display: flex; flex-wrap: wrap; row-gap: 6px; }
+@container (max-width: 860px) {
+  .time-hint { margin-left: 0; }
+  .practice-panel { --panel-pad: 10px 14px 16px; }
+}
+@container (max-width: 640px) {
+  .times { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; }
+  .times button { padding-inline: 3px; }
+  .lang-row { flex-direction: column; }
+  .time-hint { font-size: 12px; }
+  .practice-panel :deep(.n-tabs-tab) { font-size: 14px; }
+  .practice-panel :deep(.n-tabs-tab-pad) { width: clamp(9px, 4cqi, 16px); }
+}
+.text-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 14px; }
+.text-card { cursor: pointer; overflow-wrap: anywhere; }
 .tc-title { font-weight: 700; margin-bottom: 6px; }
 .tc-preview { font-size: 12px; opacity: .6; margin-bottom: 8px; min-height: 32px; }
 .word-practice-wrap { display: flex; flex-direction: column; gap: 14px; }

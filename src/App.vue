@@ -16,17 +16,21 @@ const router = useRouter()
 const collapsed = ref(window.innerWidth < 900)
 
 // label 渲染为 RouterLink：无论菜单选中态如何，点击始终可靠跳转
-const mi = (path, text) => ({ key: path, label: () => h(RouterLink, { to: path }, { default: () => text }) })
+const mi = (path, icon, text) => ({
+  key: path,
+  icon: () => h('span', { 'aria-hidden': 'true', style: 'font-size: 16px' }, icon),
+  label: () => h(RouterLink, { to: path }, { default: () => text }),
+})
 const menuOptions = computed(() => {
   const m = [
-    mi('/', '🏠 首页'),
-    mi('/practice', '⌨️ 打字练习'),
-    mi('/games', '🎮 打字游戏'),
+    mi('/', '🏠', '首页'),
+    mi('/practice', '⌨️', '打字练习'),
+    mi('/games', '🎮', '打字游戏'),
   ]
-  if (user.isLogin && !user.isTeacher) m.push(mi('/tasks', '📋 我的任务'))
-  m.push(mi('/leaderboard', '🏆 排行榜'))
-  if (user.isLogin) m.push(mi('/profile', '👤 个人中心'))
-  if (user.isTeacher) m.push(mi('/admin', '🛠️ 教学管理'))
+  if (user.isLogin && !user.isTeacher) m.push(mi('/tasks', '📋', '我的任务'))
+  m.push(mi('/leaderboard', '🏆', '排行榜'))
+  if (user.isLogin) m.push(mi('/profile', '👤', '个人中心'))
+  if (user.isTeacher) m.push(mi('/admin', '🛠️', '教学管理'))
   return m
 })
 

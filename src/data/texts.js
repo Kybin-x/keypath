@@ -57,30 +57,38 @@ function genCase(groups = 30) {
   return out.join(' ')
 }
 
+function finger(key, label, keys, extra = '') {
+  return {
+    key, cat: '指法专项', label, keys,
+    title: label + ' ' + [...keys].join(' · '),
+    gen: () => fDrill([...(keys + extra).toLowerCase()]),
+  }
+}
+
 export const KEY_DRILLS = [
-  { key: 'home', cat: '基础键位', title: '基准键位 ASDF JKL;', gen: () => gen(HOME_ROW) },
-  { key: 'letters', cat: '基础键位', title: '全键盘字母', gen: () => gen(ALL_LETTERS) },
-  { key: 'numbers', cat: '基础键位', title: '数字键行', gen: () => gen(NUMBERS) },
-  { key: 'symbols', cat: '基础键位', title: '符号键', gen: () => gen(SYMBOLS, 24, 3) },
-  { key: 'case', cat: '进阶练习', title: '大小写切换', gen: () => genCase() },
-  { key: 'symcombo', cat: '进阶练习', title: '常用符号组合', gen: () => Array.from({ length: 18 }, () => ['()', '[]', '{}', '<>', '->', '=>', '!=', '==', '&&', '||', '+=', '::'][Math.floor(Math.random() * 12)] + gen(ALL_LETTERS, 1, 3)).join(' ') },
-  { key: 'numsym', cat: '进阶练习', title: '数字符号混合', gen: () => gen(NUMBERS + SYMBOLS, 26, 4) },
-  { key: 'left',  cat: '专项练习', title: '左手专项',          gen: () => gen(LEFT_HAND) },
-  { key: 'right', cat: '专项练习', title: '右手专项',          gen: () => gen(RIGHT_HAND) },
-  { key: 'weak',  cat: '专项练习', title: '弱指专项（小指/无名指）', gen: () => gen(WEAK_FINGERS) },
+  { key: 'home', keys: HOME_ROW, cat: '基础键位', title: '基准键位 ASDF JKL;', gen: () => gen(HOME_ROW) },
+  { key: 'letters', keys: ALL_LETTERS, cat: '基础键位', title: '全键盘字母', gen: () => gen(ALL_LETTERS) },
+  { key: 'numbers', keys: NUMBERS, cat: '基础键位', title: '数字键行', gen: () => gen(NUMBERS) },
+  { key: 'symbols', keys: SYMBOLS, cat: '基础键位', title: '符号键', gen: () => gen(SYMBOLS, 24, 3) },
+  { key: 'case', keys: ALL_LETTERS + '⇧', cat: '进阶练习', title: '大小写切换', gen: () => genCase() },
+  { key: 'symcombo', keys: '()[]{}<>-=!&|+:', cat: '进阶练习', title: '常用符号组合', gen: () => Array.from({ length: 18 }, () => ['()', '[]', '{}', '<>', '->', '=>', '!=', '==', '&&', '||', '+=', '::'][Math.floor(Math.random() * 12)] + gen(ALL_LETTERS, 1, 3)).join(' ') },
+  { key: 'numsym', keys: NUMBERS + SYMBOLS, cat: '进阶练习', title: '数字符号混合', gen: () => gen(NUMBERS + SYMBOLS, 26, 4) },
+  { key: 'left', keys: LEFT_HAND,  cat: '专项练习', title: '左手专项',          gen: () => gen(LEFT_HAND) },
+  { key: 'right', keys: RIGHT_HAND, cat: '专项练习', title: '右手专项',          gen: () => gen(RIGHT_HAND) },
+  { key: 'weak', keys: WEAK_FINGERS,  cat: '专项练习', title: '弱指专项（小指/无名指）', gen: () => gen(WEAK_FINGERS) },
 
   // ── 指法专项：逐手指练习 ──
   { key: 'f-seq',  cat: '指法专项', title: '🌟 新手入门序列（全指列）', gen: seqDrill },
-  { key: 'f-lp',  cat: '指法专项', title: '左小指   Q · A · Z',      gen: () => fDrill(['q','a','z']) },
-  { key: 'f-lr',  cat: '指法专项', title: '左无名指  W · S · X',      gen: () => fDrill(['w','s','x']) },
-  { key: 'f-lm',  cat: '指法专项', title: '左中指   E · D · C',       gen: () => fDrill(['e','d','c']) },
-  { key: 'f-li',  cat: '指法专项', title: '左食指主行 F · G',          gen: () => fDrill(['f','g']) },
-  { key: 'f-li2', cat: '指法专项', title: '左食指扩展 R · T · V · B',  gen: () => fDrill(['r','t','v','b','f','g']) },
-  { key: 'f-ri',  cat: '指法专项', title: '右食指主行 H · J',          gen: () => fDrill(['h','j']) },
-  { key: 'f-ri2', cat: '指法专项', title: '右食指扩展 Y · U · N · M',  gen: () => fDrill(['y','u','n','m','h','j']) },
-  { key: 'f-rm',  cat: '指法专项', title: '右中指   I · K',            gen: () => fDrill(['i','k']) },
-  { key: 'f-rr',  cat: '指法专项', title: '右无名指  O · L',           gen: () => fDrill(['o','l']) },
-  { key: 'f-rp',  cat: '指法专项', title: '右小指   P · ;',            gen: () => fDrill(['p',';']) },
+  finger('f-lp', '左小指', 'QAZ'),
+  finger('f-lr', '左无名指', 'WSX'),
+  finger('f-lm', '左中指', 'EDC'),
+  finger('f-li', '左食指主行', 'FG'),
+  finger('f-li2', '左食指扩展', 'RTVB', 'FG'),
+  finger('f-rp', '右小指', 'P;'),
+  finger('f-rr', '右无名指', 'OL'),
+  finger('f-rm', '右中指', 'IK'),
+  finger('f-ri', '右食指主行', 'HJ'),
+  finger('f-ri2', '右食指扩展', 'YUNM', 'HJ'),
 ]
 
 // 本地兜底文稿（与 schema.sql 种子一致的精简版）
