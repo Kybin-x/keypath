@@ -1,4 +1,6 @@
 <script setup>
+import SiteIcon from '../components/SiteIcon.vue'
+import PageHeading from '../components/PageHeading.vue'
 // 教学管理：班级总览 / 学生管理 / 文稿管理 / 任务管理 / 出勤 / 成就配置 / 教师账号(超管)
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import * as echarts from 'echarts'
@@ -819,10 +821,9 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
 
 <template>
   <div>
-    <header class="kp-heading">
-      <h2>🛠️ 教学管理</h2>
-      <small v-if="!loading && !loadFailures.length">{{ classes.length }} 个班级　·　{{ students.length }} 名学生　·　{{ tasks.length }} 项任务</small>
-    </header>
+    <PageHeading title="教学管理" art="admin">
+      <span v-if="!loading && !loadFailures.length">{{ classes.length }} 个班级　·　{{ students.length }} 名学生　·　{{ tasks.length }} 项任务</span>
+    </PageHeading>
     <n-space v-if="loadFailures.length" align="center" style="margin-bottom:12px" role="alert">
       <span>{{ loadFailures.join('、') }}加载失败，相关数据可能不完整。</span>
       <n-button size="small" :loading="loading" @click="loadAll">重新加载</n-button>
@@ -830,7 +831,8 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
     <n-spin :show="loading" class="kp-panel teaching">
       <n-tabs v-model:value="activeTab" type="line" size="large">
         <!-- 班级总览 -->
-        <n-tab-pane name="overview" tab="📊 班级总览">
+        <n-tab-pane name="overview">
+          <template #tab><SiteIcon name="admin" :size="17"/>班级总览</template>
           <n-empty v-if="!loading && !loadFailures.includes('班级') && !classes.length" description="还没有班级，先到「学生管理」导入学生" />
           <div v-else class="classes">
             <n-card v-for="c in classStats" :key="c.id" :title="c.name" size="small">
@@ -851,7 +853,8 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
         </n-tab-pane>
 
         <!-- 学生管理 -->
-        <n-tab-pane name="students" tab="👥 学生管理">
+        <n-tab-pane name="students">
+          <template #tab><SiteIcon name="users" :size="17"/>学生管理</template>
           <!-- 导入（折叠） -->
           <div style="margin-bottom: 14px">
             <n-button size="small" @click="showImport = !showImport" style="margin-bottom: 8px">
@@ -953,7 +956,8 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
         </n-tab-pane>
 
         <!-- 文稿管理 -->
-        <n-tab-pane name="texts" tab="📄 文稿管理">
+        <n-tab-pane name="texts">
+          <template #tab><SiteIcon name="book" :size="17"/>文稿管理</template>
           <n-space style="margin-bottom: 12px" align="center">
             <n-button type="primary" @click="newText">＋ 添加文稿</n-button>
             <span style="opacity:.55;font-size:13px">{{ user.isSuper ? '可见范围可直接切换；勾选文稿后可批量修改' : '仅可管理自己的文稿；获授权的共享文稿可用于布置任务' }}</span>
@@ -1016,7 +1020,8 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
         </n-tab-pane>
 
         <!-- 任务管理 -->
-        <n-tab-pane name="tasks" tab="📋 任务管理">
+        <n-tab-pane name="tasks">
+          <template #tab><SiteIcon name="tasks" :size="17"/>任务管理</template>
           <n-space align="center" style="margin-bottom: 12px">
             <n-button type="primary" @click="newTask">＋ 发布任务</n-button>
             <n-select v-model:value="taskClassFilter" clearable placeholder="按班级筛选" style="width: 180px"
@@ -1179,7 +1184,8 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
         </n-tab-pane>
 
         <!-- 词库管理 -->
-        <n-tab-pane name="gamewords" tab="📚 词库管理">
+        <n-tab-pane name="gamewords">
+          <template #tab><SiteIcon name="grid" :size="17"/>词库管理</template>
           <n-card size="small">
             <n-tabs type="segment" animated>
               <n-tab-pane name="en" tab="🔤 英文单词词库">
@@ -1207,7 +1213,8 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
         </n-tab-pane>
 
         <!-- 游戏配置 -->
-        <n-tab-pane v-if="user.isSuper" name="gameconfig" tab="🎮 游戏配置">
+        <n-tab-pane v-if="user.isSuper" name="gameconfig">
+          <template #tab><SiteIcon name="games" :size="17"/>游戏配置</template>
           <n-card size="small">
             <n-tabs type="segment" animated>
               <n-tab-pane name="space" tab="🚀 太空射击关卡">
@@ -1255,7 +1262,8 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
         </n-tab-pane>
 
         <!-- 成就配置 -->
-        <n-tab-pane v-if="user.isSuper" name="ach" tab="🏅 成就配置">
+        <n-tab-pane v-if="user.isSuper" name="ach">
+          <template #tab><SiteIcon name="star" :size="17"/>成就配置</template>
           <p style="opacity:.65;font-size:13px">可自定义成就名称、说明、图标与阈值（如 CPM 门槛、连续打卡天数）</p>
           <div class="table-scroll"><n-table size="small" :single-line="false">
             <thead><tr><th style="width:60px">图标</th><th style="width:140px">名称</th><th>说明</th><th style="width:100px">阈值</th><th style="width:80px"></th></tr></thead>
@@ -1272,7 +1280,8 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
         </n-tab-pane>
 
         <!-- 教师账号（超管专属） -->
-        <n-tab-pane v-if="user.isSuper" name="teachers" tab="👩‍🏫 教师账号">
+        <n-tab-pane v-if="user.isSuper" name="teachers">
+          <template #tab><SiteIcon name="profile" :size="17"/>教师账号</template>
           <n-grid :cols="3" :x-gap="14" :y-gap="14" item-responsive responsive="screen">
             <n-gi span="3 m:1">
               <n-card size="small" title="创建教师账号">
@@ -1358,7 +1367,12 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
 
 <style scoped>
 .classes { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,305px),1fr)); gap: 16px; }
-.classes .n-card { overflow: hidden; border-top: 3px solid var(--kp-primary); }
+.classes .n-card { overflow:hidden; --class-color:var(--kp-primary); }
+.classes .n-card:nth-child(3n+2) { --class-color:#0ca58a; }
+.classes .n-card:nth-child(3n) { --class-color:#9b64ea; }
+.classes :deep(.n-card-header) { background:linear-gradient(100deg,color-mix(in srgb,var(--class-color) 12%,transparent),transparent); margin-bottom:14px; }
+.classes :deep(.n-card-header__main) { font-weight:750; }
+.numbers :deep(.n-statistic-value) { font-weight:700; }
 .numbers { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .table-scroll { overflow-x: auto; max-width: 100%; border-radius: 9px; }
 .table-scroll .n-table { min-width: 630px; }

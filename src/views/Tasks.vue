@@ -1,4 +1,5 @@
 <script setup>
+import PageHeading from '../components/PageHeading.vue'
 // 学生端任务列表
 import { ref, onMounted, onBeforeUnmount, computed } from 'vue'
 import { useRouter } from 'vue-router'
@@ -64,7 +65,10 @@ const closed = computed(() => tasks.value.filter(t => taskState(t, now.value) ==
 
 <template>
   <div>
-    <header class="kp-heading"><h2>📋 我的任务</h2><n-button secondary @click="router.push('/practice')">自由练习 →</n-button></header>
+    <PageHeading title="我的任务" art="notes">
+      <span v-if="!loading">待完成 {{ pending.length }} 项　·　即将开始 {{ upcoming.length }} 项</span>
+      <template #action><n-button type="primary" secondary @click="router.push('/practice')">自由练习 →</n-button></template>
+    </PageHeading>
     <n-spin :show="loading" class="kp-panel">
       <n-empty v-if="!loading && !tasks.length" description="暂时没有任务，去自由练习吧！" style="margin-block: 60px" />
       <n-tabs v-else type="line" size="large">
@@ -100,16 +104,20 @@ const TaskList = defineComponent({
       : props.list.map(t => {
         const best = props.bestFor(t.id)
         const n = props.recsFor(t.id).length
-        return h(Card, { key: t.id, size: 'small', style: 'margin-bottom: 12px; overflow-wrap:anywhere; background:var(--kp-subtle)' }, () =>
+        return h(Card, { key: t.id, size: 'small', class: 'assignment' }, () =>
           h('div', { style: 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px' }, [
             h('div', [
               h('div', { style: 'font-weight:700;font-size:16px' }, [
                 t.title + ' ',
                 h(Tag, { size: 'tiny', round: true }, () => `${Math.round(t.duration_sec / 60)} 分钟 · 满分 ${t.target_cpm} CPM`),
               ]),
-              h('div', { style: 'font-size:13px;opacity:.75;margin-top:7px' },
-                `文稿：${t.texts?.title || '—'} ｜ ${props.remain(t)} ｜ 已提交 ${n} 次` + (t.note ? ` ｜ ${t.note}` : '')),
-              best ? h('div', { style: 'font-size:13px;margin-top:4px' },
+              h('div', { class: 'task-details' }, [
+                h('span', '文稿：' + (t.texts?.title || '—')),
+                h('span', props.remain(t)),
+                h('span', `已提交 ${n} 次`),
+              ]),
+              t.note ? h('div', { class: 'task-note' }, t.note) : null,
+              best ? h('div', { style: 'font-size:14px;margin-top:6px;color:var(--kp-primary);font-weight:600' },
                 `任务成绩：${gradeLabel(best)} · ${Math.round(best.cpm)} CPM · ${best.accuracy}%`) : null,
             ]),
             props.active && (t.allow_retry || n === 0)

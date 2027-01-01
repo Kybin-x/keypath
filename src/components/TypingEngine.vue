@@ -373,23 +373,32 @@ const pinyinHints = computed(() => {
 .paused-note { padding:72px 12px; text-align:center; background:rgba(127,127,127,.08); border-radius:12px; }
 
 .engine { user-select: none; }
-.statbar { display: flex; gap: 24px; flex-wrap: wrap; padding: 12px 18px; border-radius: 12px;
-  background: rgba(127,127,127,.08); margin-bottom: 16px; }
-.stat { display: flex; flex-direction: column; align-items: center; min-width: 56px; }
-.stat .label { font-size: 12px; opacity: .6; }
+.statbar { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:10px 16px; border-radius:15px;
+  background:var(--kp-surface); border:1px solid var(--kp-line); box-shadow:var(--kp-shadow); margin-bottom:14px; }
+.stat + .stat { border-left:1px solid var(--kp-line); }
+.stat { display: flex; flex-direction: column; align-items:center; flex:1; min-width:54px; }
+.stat .label { font-size:13px; color:var(--kp-muted); }
 .stat .val { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .stat .val.time { color: var(--kp-primary, #4F46E5); }
 .stat .val.err { color: #ef4444; }
 .textarea-wrap { position: relative; padding: 24px 28px 60vh; border-radius: 12px; min-height: 130px;
   max-height: 55vh; overflow-y: auto;
-  background: rgba(255,255,255,.78); border: 2px solid rgba(127,127,127,.15); cursor: text;
+  background:var(--kp-surface); border:2px solid var(--kp-line); cursor: text;
   word-break: break-all; white-space: pre-wrap; }
 .textarea-wrap.kb-open { max-height: 26vh; min-height: 80px; }
 .dark .textarea-wrap { background: rgba(0,0,0,.35); }
-.ch { opacity: .55; border-radius: 3px; transition: background .08s; }
+.textarea-outer:focus-within .textarea-wrap { border-color:color-mix(in srgb,var(--kp-primary) 30%,transparent); }
+@media(max-width:610px) {
+  .statbar { padding:9px 4px; gap:6px 0; }
+  .statbar .stat { min-width:44px; }
+  .statbar .stat .label { font-size:11px; }
+  .statbar .stat .val { font-size:16px; }
+  .textarea-wrap { padding:14px 14px 55vh; }
+}
+.ch { opacity: .68; border-radius: 3px; transition: background .08s; }
 .ch.ok { opacity: 1; color: #10b981; }
 .ch.err { opacity: 1; color: #ef4444; background: rgba(239,68,68,.15); animation: shake .15s; }
-.ch.cur { opacity: 1; background: var(--kp-primary, #4F46E5); color: #fff; animation: blink 1s infinite; }
+.ch.cur { opacity: 1; background: var(--kp-primary, #4F46E5); color:var(--kp-on-primary); animation: blink 1s infinite; }
 .ch.nl { opacity: .3; }
 @keyframes blink { 50% { filter: brightness(1.4); } }
 @keyframes shake { 25% { transform: translateX(-2px); } 75% { transform: translateX(2px); } }

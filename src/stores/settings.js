@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { supabase, dbAvailable } from '../lib/supabase'
 
 export const THEMES = [
-  { key: 'default', label: '活力蓝紫', icon: '💜', primary: '#4F46E5', secondary: '#7C3AED', dark: false, bg: 'linear-gradient(135deg,#eef2ff 0%,#f5f3ff 100%)' },
+  { key: 'default', label: '晴空蓝', icon: '💙', primary: '#2864EA', secondary: '#164CCB', dark: false, bg: 'linear-gradient(180deg,#ebf3ff,#f5f8ff 62%,#f1f5fc)' },
   { key: 'sakura', label: '樱花粉', icon: '🌸', primary: '#EC4899', secondary: '#F472B6', dark: false, bg: 'linear-gradient(135deg,#fdf2f8 0%,#fce7f3 100%)' },
   { key: 'ocean', label: '深海蓝', icon: '🌊', primary: '#0369A1', secondary: '#0EA5E9', dark: false, bg: 'linear-gradient(135deg,#f0f9ff 0%,#e0f2fe 100%)' },
   { key: 'green', label: '清新绿', icon: '🌿', primary: '#059669', secondary: '#34D399', dark: false, bg: 'linear-gradient(135deg,#ecfdf5 0%,#d1fae5 100%)' },
@@ -62,7 +62,7 @@ export const useSettingsStore = defineStore('settings', {
         common: {
           primaryColor: t.primary, primaryColorHover: t.secondary,
           primaryColorPressed: t.primary, primaryColorSuppl: t.secondary,
-          borderRadius: '8px', cardBorderRadius: '12px',
+          borderRadius: '10px', cardBorderRadius: '16px',
           fontFamily: "'Inter','Noto Sans SC',sans-serif",
         },
       }

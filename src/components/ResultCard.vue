@@ -28,6 +28,7 @@ const items = computed(() => [
 
 <template>
   <n-card class="result-card" :bordered="false">
+    <img class="result-art" :src="record?.completed === false ? '/brand/notes.webp' : '/brand/champion.webp'" alt="">
     <div v-if="record?.completed === false" class="title">本次未完成，不计分</div>
     <div v-else class="title">本次成绩 {{ record?.score != null ? Number(record.score) + ' 分' : '' }}</div>
     <p v-if="record?.completed === false">未练满规定时长，以下数据仅供参考。</p>
@@ -62,10 +63,11 @@ const items = computed(() => [
 </template>
 
 <style scoped>
-.result-card { text-align: center; }
+.result-card { text-align:center; max-width:940px; margin:auto; }
+.result-art { width:clamp(72px,12vh,120px); }
 .title { font-size: 22px; font-weight: 700; margin-bottom: 18px; }
 .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
-.cell { padding: 14px 8px; border-radius: 12px; background: rgba(127,127,127,.08); }
+.cell { padding: 14px 8px; border-radius: 12px; background:color-mix(in srgb,var(--kp-primary) 6%,transparent); }
 .cell .v { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .cell .l { font-size: 12px; opacity: .6; margin-top: 4px; }
 .diff { font-size: 13px; margin-left: 4px; }

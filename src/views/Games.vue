@@ -1,4 +1,5 @@
 <script setup>
+import PageHeading from '../components/PageHeading.vue'
 import { computed, onMounted, ref } from 'vue'
 import { NCard, NButton } from 'naive-ui'
 import { games } from '../data/games'
@@ -20,10 +21,10 @@ onMounted(async () => {
 
 <template>
   <div class="games">
-    <header class="kp-heading">
-      <h2>🎮 打字游戏</h2>
-      <n-button secondary type="primary" @click="$router.push('/leaderboard?board=game')">游戏排行 ↗</n-button>
-    </header>
+    <PageHeading title="打字游戏" art="games">
+      {{ games.length }} 款游戏，练习键位、拼写和打字速度。
+      <template #action><n-button secondary type="primary" @click="$router.push('/leaderboard?board=game')">游戏排行 ↗</n-button></template>
+    </PageHeading>
     <div class="filters">
       <button v-for="f in filters" :key="f" :aria-pressed="skill === f" @click="skill = f">{{ f }}</button>
       <span>{{ user.isLogin ? '个人最佳取最近 100 局' : '登录后可保存游戏成绩' }}</span>
@@ -48,10 +49,10 @@ onMounted(async () => {
 
 <style scoped>
 .games { container-type: inline-size; }
-a { display:flex; text-decoration: none; }
+a { color:inherit; display:flex; text-decoration: none; }
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 18px; }
 .filters button { border-radius: 9px; background: var(--kp-surface); color: inherit; font: inherit; border: 1px solid var(--kp-line); padding: 6px 16px; cursor: pointer; }
-.filters button[aria-pressed=true] { background: var(--kp-primary); color: white; }
+.filters button[aria-pressed=true] { background: var(--kp-primary); color: var(--kp-on-primary); }
 .filters span { margin-left: auto; opacity: .72; font-size: 13px; }
 .catalog { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
 .game-card { overflow: hidden; transition: transform .2s; }
@@ -63,8 +64,9 @@ a:hover .game-card { transform: translateY(-3px); border-color: var(--ink); }
 .badge { left: 10px; background: var(--kp-surface); }
 strong { right: 10px; color: white; background: var(--ink); }
 .copy { display: flex; flex: 1; flex-direction: column; padding: 15px 18px; }
-h3, p { margin: 0; }
-p { flex: 1; margin: 6px 0 16px; font-size: 13px; opacity: .72; }
+h3, p { margin:0; }
+h3 { font-size:19px; }
+p { flex: 1; margin: 6px 0 16px; font-size: 14px; color:var(--kp-muted); }
 footer { display: flex; align-items: center; justify-content: space-between; color: color-mix(in srgb, var(--ink) 75%, var(--kp-text)); font-weight: 600; }
 footer span { font-size: 12px; }
 @container (max-width: 680px) { .catalog { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; } .filters span { width: 100%; } }

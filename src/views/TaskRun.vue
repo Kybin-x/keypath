@@ -191,7 +191,7 @@ async function submitResult() {
       <!-- 预览 -->
       <div v-if="phase === 'preview'" style="max-width: 880px; margin: 0 auto">
         <n-card>
-          <h2 style="margin-top:0">📋 {{ task.title }}</h2>
+          <h2 class="kp-task-title"><img src="/brand/tasks.webp" alt="" width="42">{{ task.title }}</h2>
           <n-space style="margin-bottom: 12px">
             <n-tag round type="info">时长 {{ Math.round(task.duration_sec / 60) }} 分钟</n-tag>
             <n-tag round>满分 {{ task.target_cpm }} CPM · 准确率 100%</n-tag>

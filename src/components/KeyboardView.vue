@@ -132,7 +132,7 @@ const activeFingerLabel = computed(() => {
         :style="keyStyle(k)"
         :class="{ active: isActive(k), hot: heat(k) > 0, 'has-finger': showFinger && FINGER_MAP[k] !== undefined }">
         <span v-if="KEY_SHIFT[k]" class="key-shift">{{ KEY_SHIFT[k] }}</span>
-        <span class="key-main">{{ mainLabel(k) }}</span>
+        <span class="key-main" :class="{ erase: k === 'Backspace' }">{{ mainLabel(k) }}</span>
       </div>
     </div>
 
@@ -177,14 +177,14 @@ const activeFingerLabel = computed(() => {
 .key {
   height: 38px; border-radius: 6px; display: flex; flex-direction: column;
   align-items: center; justify-content: center; gap: 1px;
-  font-weight: 600; background: rgba(127,127,127,.12); color: inherit;
+  font-weight: 600; background:var(--kp-surface); box-shadow:0 2px 4px #274f8510; color:inherit;
   border: 1px solid rgba(127,127,127,.18); transition: all .1s;
   position: relative; overflow: hidden; cursor: default;
 }
 .key.has-finger { border-bottom: 3px solid var(--fcolor); }
 .key.hot::after { content: ''; position: absolute; inset: 0; background: #ef4444; opacity: calc(var(--heat) * .6); pointer-events: none; }
 .key.active {
-  background: var(--kp-primary, #4F46E5); color: #fff;
+  background: var(--kp-primary, #4F46E5); color:var(--kp-on-primary);
   transform: translateY(2px); border-bottom-color: transparent;
   box-shadow: 0 0 10px var(--kp-primary, #4F46E5);
 }
@@ -216,7 +216,7 @@ const activeFingerLabel = computed(() => {
   border-radius: 10px; margin-bottom: 0;
 }
 .fing.fing-active {
-  background: var(--fc); color: #fff; opacity: 1;
+  background:var(--fc); color:#192941; opacity: 1;
   transform: translateY(-8px);
   box-shadow: 0 6px 20px color-mix(in srgb, var(--fc) 60%, transparent);
 }
@@ -233,4 +233,18 @@ const activeFingerLabel = computed(() => {
 }
 .hint-shift { font-size: 12px; font-weight: 600; opacity: .7; }
 .hint-finger { font-size: 12px; opacity: .65; }
+@media(max-width:600px) {
+  .krow { gap:2px; }
+  .key { height:32px; border-radius:5px; }
+  .key-main { font-size:10px; }
+  .key-main.erase { font-size:0; }
+  .key-main.erase::after { content:'⌫'; font-size:14px; }
+  .finger-hint { gap:8px; }
+  .fingers { gap:2px; }
+  .fing { width:clamp(18px,5.5vw,26px); height:39px; font-size:11px; }
+  .fing.thumb { width:clamp(20px,6vw,28px); height:30px; }
+  .hint-center { min-width:56px; padding:0; }
+  .hint-key { font-size:18px; }
+  .hint-shift { display:block; }
+}
 </style>

@@ -1,4 +1,5 @@
 <script setup>
+import PageHeading from '../components/PageHeading.vue'
 import { ref, computed, onMounted } from 'vue'
 import {
   NCard, NTabs, NTabPane, NButton, NTag, NInput, NInputNumber, NModal, NSpace, NUpload,
@@ -229,7 +230,7 @@ const DIFF = ['', '初级', '中级', '高级']
   <div>
     <!-- 选择阶段 -->
     <div v-if="phase === 'pick'" class="picker">
-      <h2>⌨️ 打字练习</h2>
+      <PageHeading title="打字练习" art="coach">选择练习时长和内容，敲下第一个键开始计时。</PageHeading>
       <n-card size="small" class="time-panel">
         <div class="time-row">
           <strong>
@@ -250,19 +251,19 @@ const DIFF = ['', '初级', '中级', '高级']
       </n-card>
 
       <n-card class="practice-panel" :content-style="{ padding: 'var(--panel-pad, 16px 24px 20px)' }">
-      <n-tabs type="line" size="large" :pane-style="{ paddingTop: '18px' }">
+      <n-tabs class="mode-tabs" type="line" size="large" justify-content="space-evenly" :pane-style="{ paddingTop: '18px' }">
         <n-tab-pane name="drill">
-          <template #tab><span class="full-label">🎹 键位练习</span><span class="short-label">键位</span></template>
+          <template #tab><img src="/brand/practice.webp" alt=""><span class="full-label">键位练习</span><span class="short-label">键位</span></template>
           <KeyDrills @start="startDrill" />
         </n-tab-pane>
 
         <n-tab-pane name="words">
-          <template #tab><span class="full-label">🔤 单词练习</span><span class="short-label">单词</span></template>
+          <template #tab><img src="/brand/words.webp" alt=""><span class="full-label">单词练习</span><span class="short-label">单词</span></template>
           <div class="word-practice-wrap">
             <!-- 语言选择 -->
             <div class="lang-row">
               <div class="lang-card" :class="{ active: wordLang === 'en' }" @click="wordLang = 'en'">
-                <span class="lc-icon">🔤</span>
+                <span class="lc-icon">Aa</span>
                 <div class="lc-body">
                   <div class="lc-title">英文单词</div>
                   <div class="lc-desc">同步显示中文释义</div>
@@ -270,7 +271,7 @@ const DIFF = ['', '初级', '中级', '高级']
                 <span class="lc-badge">{{ wordStats.enTotal }} 词</span>
               </div>
               <div class="lang-card" :class="{ active: wordLang === 'zh' }" @click="wordLang = 'zh'">
-                <span class="lc-icon">🀄</span>
+                <span class="lc-icon">文</span>
                 <div class="lc-body">
                   <div class="lc-title">中文词语</div>
                   <div class="lc-desc">拼音输入法直接上屏</div>
@@ -303,7 +304,7 @@ const DIFF = ['', '初级', '中级', '高级']
         </n-tab-pane>
 
         <n-tab-pane name="text">
-          <template #tab><span class="full-label">📄 文稿练习</span><span class="short-label">文稿</span></template>
+          <template #tab><img src="/brand/texts.webp" alt=""><span class="full-label">文稿练习</span><span class="short-label">文稿</span></template>
           <div class="text-filters">
             <n-radio-group v-model:value="langFilter" size="small">
               <n-radio-button value="all">全部</n-radio-button>
@@ -330,7 +331,7 @@ const DIFF = ['', '初级', '中级', '高级']
         </n-tab-pane>
 
         <n-tab-pane name="mine">
-          <template #tab><span class="full-label">✏️ 自定义文稿</span><span class="short-label">自定义</span></template>
+          <template #tab><img src="/brand/custom.webp" alt=""><span class="full-label">自定义文稿</span><span class="short-label">自定义</span></template>
           <n-button type="primary" @click="showCustom = true" style="margin-bottom: 14px">＋ 新建 / 上传文稿</n-button>
           <div class="text-grid" v-if="myTexts.length">
             <n-card v-for="t in myTexts" :key="t.id" size="small" hoverable class="text-card">
@@ -397,15 +398,21 @@ const DIFF = ['', '初级', '中级', '高级']
 
 <style scoped>
 .picker { container-type: inline-size; max-width: 1320px; margin-inline: auto; }
-.picker h2 { margin: 0 0 14px; }
+.mode-tabs :deep(.n-tabs-tab__label) { gap:10px; }
+.mode-tabs :deep(.n-tabs-tab) { font-size:17px; }
+.mode-tabs :deep(.n-tabs-tab__label img) { width:38px; height:38px; }
+@container(max-width:760px) {
+  .mode-tabs :deep(.n-tabs-tab__label) { flex-direction:column; gap:3px; }
+  .mode-tabs :deep(.n-tabs-tab__label img) { width:28px; height:28px; }
+}
 .short-label { display: none; }
 @container (max-width: 450px) {
   .short-label { display: inline; }
   .full-label { display: none; }
 }
 @media (max-height: 830px) {
-  .picker h2 { margin-bottom: 8px; }
   .picker .time-panel { margin-bottom: 10px; }
+  .mode-tabs :deep(.n-tabs-tab) { padding-block:7px; }
   .practice-panel { --panel-pad: 4px 20px 14px; }
 }
 .time-panel, .practice-panel { border-radius: 14px; }
@@ -420,7 +427,7 @@ const DIFF = ['', '初级', '中级', '高级']
   font: inherit; font-weight: 500; color: inherit; padding: 6px 15px; cursor: pointer;
 }
 .times button:hover { box-shadow: inset 0 0 0 1px var(--kp-primary); }
-.times button[aria-pressed=true] { background: var(--kp-primary); color: white; }
+.times button[aria-pressed=true] { background: var(--kp-primary); color: var(--kp-on-primary); }
 .text-filters { margin-bottom: 14px; gap: 12px; }
 .text-filters :deep(.n-radio-group) { display: flex; flex-wrap: wrap; row-gap: 6px; }
 @container (max-width: 860px) {
@@ -432,6 +439,7 @@ const DIFF = ['', '初级', '中级', '高级']
   .times button { padding-inline: 3px; }
   .lang-row { flex-direction: column; }
   .time-hint { font-size: 12px; }
+  .mode-tabs :deep(.n-tabs-tab__label) { gap:2px; }
   .practice-panel :deep(.n-tabs-tab) { font-size: 14px; }
   .practice-panel :deep(.n-tabs-tab-pad) { width: clamp(9px, 4cqi, 16px); }
 }
@@ -447,7 +455,7 @@ const DIFF = ['', '初级', '中级', '高级']
 .lang-card:hover { border-color: var(--kp-primary); background: rgba(79,70,229,.04); }
 .lang-card.active { border-color: var(--kp-primary); background: rgba(79,70,229,.07);
   box-shadow: 0 2px 14px rgba(79,70,229,.13); }
-.lc-icon { font-size: 28px; flex-shrink: 0; }
+.lc-icon { font-size:23px; font-weight:700; border-radius:12px; background:var(--kp-surface); color:var(--kp-primary); padding:6px; min-width:46px; text-align:center; flex-shrink:0; }
 .lc-body { flex: 1; }
 .lc-title { font-weight: 700; font-size: 14px; }
 .lc-desc { font-size: 12px; opacity: .5; margin-top: 2px; }

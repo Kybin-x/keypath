@@ -1,4 +1,6 @@
 <script setup>
+import SiteIcon from '../components/SiteIcon.vue'
+import PageHeading from '../components/PageHeading.vue'
 // 排行榜：全体 / 班级 / 游戏 / 进步之星
 import { ref, computed, onMounted, watch } from 'vue'
 import { NCard, NTabs, NTabPane, NRadioGroup, NRadioButton, NSpace, NAvatar, NTag, NEmpty, NSpin, NSelect } from 'naive-ui'
@@ -122,10 +124,9 @@ const medal = i => ['🥇', '🥈', '🥉'][i] || `${i + 1}`
 
 <template>
   <div>
-    <header class="kp-heading">
-      <h2>🏆 排行榜</h2>
-      <small>{{ board === 'game' ? '按可见记录中的个人最高分排列' : board === 'progress' ? '比较相邻两个周期的平均速度' : '统计自由练习和已完成的任务' }}</small>
-    </header>
+    <PageHeading title="排行榜" art="champion">
+      {{ board === 'game' ? '按可见记录中的个人最高分排列' : board === 'progress' ? '比较相邻两个周期的平均速度' : '统计自由练习和已完成的任务' }}
+    </PageHeading>
     <n-card v-if="!dbOk">⚠️ 暂时无法加载排行榜，请稍后刷新。</n-card>
     <n-spin v-else :show="loading" class="kp-panel ranking">
       <n-space style="padding: 10px 0" align="center">
@@ -148,23 +149,23 @@ const medal = i => ['🥇', '🥈', '🥉'][i] || `${i + 1}`
 
       <n-tabs v-model:value="board" type="line" size="large">
         <n-tab-pane name="global">
-          <template #tab><span class="long">🌍 可见排行</span><span class="brief">综合</span></template>
+          <template #tab><span class="long"><SiteIcon name="grid" :size="17"/>可见排行</span><span class="brief">综合</span></template>
           <BoardTable :rows="globalBoard" :metric="metric" :unit="langFilter2 === 'en' ? 'WPM' : 'CPM'" :class-map="classMap" :me="user.user?.id" :medal="medal" />
         </n-tab-pane>
         <n-tab-pane name="class">
-          <template #tab><span class="long">🏫 班级排行</span><span class="brief">班级</span></template>
+          <template #tab><span class="long"><SiteIcon name="users" :size="17"/>班级排行</span><span class="brief">班级</span></template>
           <n-select v-model:value="classFilter" :options="classes.map(c => ({ label: c.name, value: c.id }))"
             style="width: 200px; margin-bottom: 12px" placeholder="选择班级" />
           <BoardTable :rows="classBoard" :metric="metric" :unit="langFilter2 === 'en' ? 'WPM' : 'CPM'" :class-map="classMap" :me="user.user?.id" :medal="medal" />
         </n-tab-pane>
         <n-tab-pane name="game">
-          <template #tab><span class="long">🎮 游戏排行</span><span class="brief">游戏</span></template>
+          <template #tab><span class="long"><SiteIcon name="games" :size="17"/>游戏排行</span><span class="brief">游戏</span></template>
           <n-select v-model:value="gameFilter" :options="GAMES" style="width: 200px; margin-bottom: 12px" />
           <n-empty v-if="!gameBoard.length" description="该游戏暂无记录" />
           <div v-else>
             <div v-for="(r, i) in gameBoard" :key="r.user.id" class="row" :class="{ me: r.user.id === user.user?.id }">
               <span class="rank">{{ medal(i) }}</span>
-              <n-avatar round size="small" :src="avatarUrl(r.user.avatar, r.user.name)" />
+              <n-avatar fallback-src="/brand/keypath.svg" round size="small" :src="avatarUrl(r.user.avatar, r.user.name)" />
               <span class="name">{{ r.user.name }}</span>
               <span class="cls">{{ classMap[r.user.class_id] || '' }}</span>
               <span class="val">{{ r.score }} 分</span>
@@ -172,12 +173,12 @@ const medal = i => ['🥇', '🥈', '🥉'][i] || `${i + 1}`
           </div>
         </n-tab-pane>
         <n-tab-pane name="progress">
-          <template #tab><span class="long">🌟 进步之星</span><span class="brief">进步</span></template>
+          <template #tab><span class="long"><SiteIcon name="star" :size="17"/>进步之星</span><span class="brief">进步</span></template>
           <n-empty v-if="!progressBoard.length" :description="`需要本${period === 'month' ? '月' : '周'}与上${period === 'month' ? '月' : '周'}都有练习记录才能上榜`" />
           <div v-else>
             <div v-for="(r, i) in progressBoard" :key="r.user.id" class="row" :class="{ me: r.user.id === user.user?.id }">
               <span class="rank">{{ medal(i) }}</span>
-              <n-avatar round size="small" :src="avatarUrl(r.user.avatar, r.user.name)" />
+              <n-avatar fallback-src="/brand/keypath.svg" round size="small" :src="avatarUrl(r.user.avatar, r.user.name)" />
               <span class="name">{{ r.user.name }}</span>
               <span class="cls">{{ classMap[r.user.class_id] || '' }}</span>
               <span class="val up">▲ +{{ r.gain }} CPM</span>
@@ -202,7 +203,7 @@ const BoardTable = defineComponent({
       ? h(Empty2, { description: '暂无数据，先去练习吧！' })
       : p.rows.map((r, i) => h('div', { key: r.user.id, class: 'row' + (r.user.id === p.me ? ' me' : '') }, [
         h('span', { class: 'rank' }, p.medal(i)),
-        h(Av, { round: true, size: 'small', src: au(r.user.avatar, r.user.name) }),
+        h(Av, { fallbackSrc: '/brand/keypath.svg', round: true, size: 'small', src: au(r.user.avatar, r.user.name) }),
         h('span', { class: 'name' }, r.user.name),
         h('span', { class: 'cls' }, p.classMap[r.user.class_id] || ''),
         h('span', { class: 'val' }, p.metric === 'accuracy' ? r.accuracy.toFixed(1) + '%'
@@ -216,10 +217,14 @@ export default { components: { BoardTable } }
 </script>
 
 <style>
-.ranking .brief { display: none; }
+.ranking .brief { display:none; }
+.ranking .long { display:flex; align-items:center; }
 @media(max-width: 620px) { .ranking .long { display: none; } .ranking .brief { display: inline; } }
 .ranking .row { display: flex; align-items: center; gap: 12px; padding: 9px 14px; border-radius: 10px; margin-bottom: 4px; }
 .ranking .row:nth-child(odd) { background: rgba(127,127,127,.06); }
+.ranking .row:nth-child(1 of .row) { background:color-mix(in srgb,#ffbf33 14%,transparent); }
+.ranking .row:nth-child(2 of .row) { background:color-mix(in srgb,#7b9bce 12%,transparent); }
+.ranking .row:nth-child(3 of .row) { background:color-mix(in srgb,#eb9865 12%,transparent); }
 .ranking .row.me { outline: 2px solid var(--kp-primary); }
 .ranking .row .rank { width: 34px; font-weight: 800; font-size: 16px; text-align: center; }
 .ranking .row .name { font-weight: 600; min-width: 90px; }

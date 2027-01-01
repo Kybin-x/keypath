@@ -1,4 +1,5 @@
 <script setup>
+import SiteIcon from '../components/SiteIcon.vue'
 import { reviewKeys } from '../lib/review'
 import { gradeLabel } from '../lib/taskGrade'
 // 个人中心：数据中心 + 键位分析 + 成就 + 打卡 + 个性化设置
@@ -272,22 +273,26 @@ function fmtSec(s) { return s >= 3600 ? `${(s / 3600).toFixed(1)}h` : `${Math.ro
 
 <template>
   <div>
-    <n-space align="center" style="margin-bottom: 18px">
-      <n-avatar round :size="64" :src="avatarUrl(user.user.avatar, user.user.name)" />
-      <div>
-        <h2 style="margin:0">{{ user.user.name }}</h2>
-        <span style="opacity:.6;font-size:13px">
-          {{ user.user.student_no }}{{ user.user.class_name ? ' · ' + user.user.class_name : '' }}
-          <n-tag v-if="streak" size="tiny" round type="success" style="margin-left:6px">🔥 连续打卡 {{ streak }} 天</n-tag>
-        </span>
-      </div>
-    </n-space>
+    <header class="profile-head">
+      <n-space align="center">
+        <n-avatar fallback-src="/brand/keypath.svg" round :size="64" :src="avatarUrl(user.user.avatar, user.user.name)" />
+        <div>
+          <h2 style="margin:0">{{ user.user.name }}</h2>
+          <span style="opacity:.6;font-size:13px">
+            {{ user.user.student_no }}{{ user.user.class_name ? ' · ' + user.user.class_name : '' }}
+            <n-tag v-if="streak" size="tiny" round type="success" style="margin-left:6px">🔥 连续打卡 {{ streak }} 天</n-tag>
+          </span>
+        </div>
+      </n-space>
+      <img src="/brand/profile.webp" width="70" alt="">
+    </header>
 
     <n-spin :show="loading" class="kp-panel">
       <!-- display-directive=show: 切换标签保留 DOM，避免 ECharts 实例随节点销毁导致图表消失 -->
       <n-tabs type="line" size="large" :pane-style="{ paddingTop: '14px' }">
         <!-- 数据中心 -->
-        <n-tab-pane name="data" tab="📊 数据中心" display-directive="show">
+        <n-tab-pane name="data" display-directive="show">
+          <template #tab><SiteIcon name="admin" :size="17"/>数据中心</template>
           <n-space align="center" style="margin-bottom: 12px">
             <span style="font-weight:600">成绩范围：</span>
             <n-radio-group v-model:value="langView" size="small">
@@ -319,7 +324,8 @@ function fmtSec(s) { return s >= 3600 ? `${(s / 3600).toFixed(1)}h` : `${Math.ro
         </n-tab-pane>
 
         <!-- 键位分析 -->
-        <n-tab-pane name="keys" tab="⌨️ 键位分析">
+        <n-tab-pane name="keys">
+          <template #tab><SiteIcon name="practice" :size="17"/>键位分析</template>
           <n-card size="small" title="错误键位热力图（颜色越红错误越多）">
             <n-empty v-if="!Object.keys(errorKeyAgg).length" description="还没有错误数据，继续练习吧" />
             <template v-else>
@@ -334,7 +340,8 @@ function fmtSec(s) { return s >= 3600 ? `${(s / 3600).toFixed(1)}h` : `${Math.ro
         </n-tab-pane>
 
         <!-- 成就 -->
-        <n-tab-pane name="ach" tab="🏅 成就徽章">
+        <n-tab-pane name="ach">
+          <template #tab><SiteIcon name="star" :size="17"/>成就徽章</template>
           <div v-for="(list, cat) in achByCat" :key="cat" style="margin-bottom: 16px">
             <h3 style="margin: 8px 0">{{ cat }}</h3>
             <div class="ach-grid">
@@ -353,7 +360,8 @@ function fmtSec(s) { return s >= 3600 ? `${(s / 3600).toFixed(1)}h` : `${Math.ro
         </n-tab-pane>
 
         <!-- 打卡 -->
-        <n-tab-pane name="checkin" tab="📅 打卡记录">
+        <n-tab-pane name="checkin">
+          <template #tab><SiteIcon name="calendar" :size="17"/>打卡记录</template>
           <n-card size="small" style="margin-bottom: 14px">
             <n-space align="center" :size="40">
               <n-statistic label="🔥 连续打卡" :value="streak"><template #suffix>天</template></n-statistic>
@@ -381,10 +389,11 @@ function fmtSec(s) { return s >= 3600 ? `${(s / 3600).toFixed(1)}h` : `${Math.ro
         </n-tab-pane>
 
         <!-- 个性化设置 -->
-        <n-tab-pane name="settings" tab="🎨 个性化">
+        <n-tab-pane name="settings">
+          <template #tab><SiteIcon name="settings" :size="17"/>个性化</template>
           <n-card size="small" title="头像" style="margin-bottom: 14px">
             <n-space align="center">
-              <n-avatar round :size="64" :src="avatarUrl(`${avatarStyle}:${avatarSeed}`)" />
+              <n-avatar fallback-src="/brand/keypath.svg" round :size="64" :src="avatarUrl(`${avatarStyle}:${avatarSeed}`)" />
               <n-button size="small" @click="avatarSeed = user.user.name + Math.floor(Math.random() * 1000)">🎲 随机</n-button>
               <n-button size="small" type="primary" @click="saveAvatar">保存头像</n-button>
             </n-space>
@@ -524,6 +533,13 @@ function fmtSec(s) { return s >= 3600 ? `${(s / 3600).toFixed(1)}h` : `${Math.ro
 </template>
 
 <style scoped>
+@media(max-width:580px) {
+  .kp-panel :deep(.n-tabs-tab__label) { flex-direction:column; gap:3px; font-size:12px; }
+  .kp-panel :deep(.n-tabs-tab__label svg) { margin-right:0; }
+}
+.profile-head { display:flex; justify-content:space-between; align-items:center; gap:14px; padding:20px 26px; border-radius:20px; background:linear-gradient(110deg,color-mix(in srgb,var(--kp-primary) 12%,var(--kp-surface)),var(--kp-surface)); box-shadow:var(--kp-shadow); margin-bottom:18px; overflow-wrap:anywhere; }
+@media(max-width:580px){ .profile-head { padding:16px; } .profile-head img { display:none; } }
+.kp-panel :deep(.n-statistic-value) { font-weight:700; color:var(--kp-primary); }
 .rec-row { display: grid; grid-template-columns: minmax(0,1fr) 86px 95px 76px 168px; gap: 10px; font-variant-numeric: tabular-nums; padding: 8px 4px; border-bottom: 1px solid rgba(127,127,127,.1); font-size: 14px; }
 .rec-title { font-weight: 600; overflow-wrap: anywhere; }
 @media (max-width: 950px) {
