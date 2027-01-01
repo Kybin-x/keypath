@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { shallowMount, flushPromises } from '@vue/test-utils'
+import { localDay } from '../src/lib/records'
+import TeacherAccounts from '../src/components/admin/TeacherAccounts.vue'
 import Admin from '../src/views/Admin.vue'
 
 const state = vi.hoisted(() => ({ tables: {}, isSuper: false, updates: [], mutations: [], failTextMutation: 0, failRecords: false, error: vi.fn() }))
@@ -13,6 +15,15 @@ vi.mock('../src/lib/supabase', () => ({ supabase: {
     const filters = []
     let from = 0, to = 999, single = false, mutation = null
     const q = {
+      insert: input => {
+        if (table === 'tasks') state.tables.tasks.push({ ...input, id: 'newTask' })
+        if (table === 'task_students') {
+          if (state.failAssignment) return Promise.resolve({ error: new Error('指派失败') })
+          state.tables.task_students.push(...input)
+        }
+        filters.push(row => row.id === 'newTask')
+        return q
+      },
       update: fields => { mutation = "update"; state.updates.push({ table, fields }); return q },
       delete: () => { mutation = "delete"; return q },
       single: () => { single = true; return q },
@@ -179,4 +190,101 @@ it('成绩超时不会清空班级和学生，重新加载后恢复成绩', asyn
     await vm.loadAll()
     expect(vm.records).toHaveLength(1003)
   } finally { spy.mockRestore() }
+})
+
+it('按打卡情况和学号筛选时清除隐藏选择，切换班级清空旧条件', async () => {
+  state.tables.users[0].class_id = 'a'
+  state.tables.users.push({ id: 'second', name: '小林', role: 'student', class_id: 'b', student_no: '02' })
+  state.tables.checkins = [{ user_id: 'student', day: localDay() }]
+  const vm = await setup()
+  vm.toggleAll()
+  vm.attendance = 'no'
+  await flushPromises()
+  expect([...vm.stuSelected]).toEqual(['second'])
+  vm.studentSearch = '02'
+  expect(vm.filteredStudents).toHaveLength(1)
+  vm.openClass('a', 'students')
+  expect(vm.filteredStudents.map(s => s.id)).toEqual(['student'])
+  expect(vm.stuSelected.size).toBe(0)
+})
+it('按实际任务时间筛选，隐藏任务从批量操作中移除', async () => {
+  const start = Date.now()
+  state.tables.tasks = ['open', 'draft', 'closed'].map((status, id) => ({
+    id, status, title: '练习', start_at: new Date(start).toISOString(), deadline: new Date(start + 1000).toISOString(),
+  }))
+  const vm = await setup()
+  vm.taskNow = start - 1
+  vm.toggleAllTasks()
+  vm.statusFilter = 'upcoming'
+  await flushPromises()
+  expect([...vm.taskSelected]).toEqual([0])
+  vm.taskNow = start
+  await flushPromises()
+  expect(vm.taskSelected.size).toBe(0)
+  vm.statusFilter = 'closed'
+  expect(vm.filteredTasks).toHaveLength(1)
+  vm.taskNow = start + 1000
+  expect(vm.filteredTasks).toHaveLength(2)
+})
+it('班级、文稿快捷布置预选对应内容，清除上次筛选和排除名单', async () => {
+  const vm = await setup()
+  vm.taskTextCat = '旧分类'
+  vm.newTask('a')
+  expect(vm.taskForm.class_ids).toEqual(['a'])
+  vm.taskForm.excluded = ['student']
+  vm.newTask(null, 'text')
+  expect(vm.taskForm).toMatchObject({ text_id: 'text', class_ids: [], excluded: [] })
+  expect(vm.taskTextCat).toBeNull()
+})
+it('新任务指派失败保留草稿和表单，重新提交不重复建任务', async () => {
+  state.tables.users[0].class_id = 'a'
+  const vm = await setup()
+  vm.newTask('a', 'text')
+  vm.taskForm.title = '第16周'
+  state.failAssignment = true
+  try { await vm.saveTask() } finally { state.failAssignment = false }
+  await flushPromises()
+  expect(vm.showTask).toBe(true)
+  expect(state.tables.tasks.at(-1).status).toBe('draft')
+  expect(state.error).toHaveBeenCalledWith(expect.stringContaining('指派失败'))
+  expect(state.updates).toHaveLength(0)
+  await vm.saveTask()
+  await flushPromises()
+  expect(state.tables.tasks).toHaveLength(2)
+  expect(state.tables.task_students.at(-1)).toEqual({ task_id: 'newTask', student_id: 'student' })
+  expect(state.updates.at(-1).fields.status).toBe('open')
+  expect(vm.showTask).toBe(false)
+})
+
+it('教师账号筛选支持登录账号和班级，改名取消后不修改原数据', () => {
+  state.isSuper = true
+  const admin = { role: 'super', id: 'admin', name: '管理员', student_no: 'admin' }
+  const teacher = { role: 'teacher', id: 't1', name: '小林', student_no: 'Lin' }
+  wrapper = shallowMount(TeacherAccounts, { props: {
+    teachers: [admin, teacher], classes: [{ id: 'a', name: '电商班', teacher_id: 't1' }],
+  } })
+  const vm = wrapper.vm.$.setupState
+  vm.query = 'lin'
+  expect(vm.visible.map(t => t.id)).toEqual(['t1'])
+  vm.query = '电商'
+  expect(vm.visible.map(t => t.id)).toEqual(['t1'])
+  vm.filter = 'unassigned'
+  expect(vm.visible).toHaveLength(0)
+  vm.edit(admin)
+  expect(vm.form).toBeNull()
+  vm.edit(teacher)
+  vm.form.name = '临时改名'
+  vm.form = null
+  expect(teacher.name).toBe('小林')
+  expect(state.updates).toHaveLength(0)
+})
+
+it('普通教师不能通过教师账号组件进行操作', async () => {
+  wrapper = shallowMount(TeacherAccounts, { props: { teachers: [], classes: [] } })
+  const vm = wrapper.vm.$.setupState
+  vm.edit()
+  expect(vm.form).toBeNull()
+  vm.form = { id: 't', name: '新姓名' }
+  await vm.save()
+  expect(state.updates).toHaveLength(0)
 })

@@ -1,4 +1,8 @@
 <script setup>
+import AdminToolbar from '../components/admin/AdminToolbar.vue'
+import TeacherAccounts from '../components/admin/TeacherAccounts.vue'
+import { readAssignments, syncAssignments } from '../lib/taskAssignments'
+import { matches, summarizeClasses, taskProgress } from '../lib/teaching'
 import SiteIcon from '../components/SiteIcon.vue'
 import PageHeading from '../components/PageHeading.vue'
 // 教学管理：班级总览 / 学生管理 / 文稿管理 / 任务管理 / 出勤 / 成就配置 / 教师账号(超管)
@@ -6,7 +10,7 @@ import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import * as echarts from 'echarts'
 import {
   NCard, NTabs, NTabPane, NButton, NSpace, NInput, NSelect, NDatePicker, NInputNumber, NSwitch,
-  NRadioGroup, NRadioButton, NTag, NEmpty, NSpin, NModal, NTransfer, NStatistic, NGrid, NGi,
+  NRadioGroup, NRadioButton, NTag, NEmpty, NSpin, NModal, NTransfer,
   NTable, useMessage, NCheckbox, NCheckboxGroup, NPopconfirm, NUpload,
 } from 'naive-ui'
 import { supabase } from '../lib/supabase'
@@ -50,7 +54,7 @@ async function loadAll() {
     ['任务', tasks, () => fetchAllRows(() => supabase.from('tasks').select('*').order('created_at', { ascending: false }).order('id'))],
     ['学生指派', taskStudents, () => fetchAllRows(() => supabase.from('task_students').select('task_id, student_id').order('task_id').order('student_id'))],
     ['任务成绩', records, () => fetchAllRows(() => supabase.from('task_records').select('*').order('submitted_at').order('id'))],
-    ['今日打卡', checkinsToday, () => supabase.from('checkins').select('user_id, practice_sec').eq('day', today)],
+    ['今日打卡', checkinsToday, () => fetchAllRows(() => supabase.from('checkins').select('user_id').eq('day', today).order('user_id'))],
     ['成就', achievements, () => supabase.from('achievements').select('*').order('sort')],
     ['练习记录', logs, () => supabase.from('practice_logs').select('user_id, kind, cpm, accuracy, created_at').eq('kind', 'practice').limit(5000)],
   ]
@@ -70,6 +74,7 @@ async function loadAll() {
 }
 onMounted(() => { loadAll(); loadGameWordsConfig() })
 
+const teacherMap = computed(() => Object.fromEntries(teachers.value.map(t => [t.id, t])))
 const classMap = computed(() => Object.fromEntries(classes.value.map(c => [c.id, c.name])))
 const stuMap = computed(() => Object.fromEntries(students.value.map(s => [s.id, s])))
 
@@ -88,30 +93,42 @@ const activeTab = ref('overview')
 function openClass(id, tab) {
   if (tab === 'students') {
     stuSelected.value = new Set()
+    studentSearch.value = ''
+    attendance.value = null
     stuClassFilter.value = id
   } else {
     taskSelected.value = new Set()
+    taskSearch.value = ''
+    statusFilter.value = null
     taskClassFilter.value = id
   }
   activeTab.value = tab
 }
 const taskClassFilter = ref(null)
-const filteredTasks = computed(() => taskClassFilter.value
-  ? tasks.value.filter(t => taskClassMap.value[t.id]?.has(taskClassFilter.value))
-  : tasks.value)
+const taskSearch = ref('')
+const statusFilter = ref(null)
+const filteredTasks = computed(() => tasks.value.filter(t =>
+  (!taskClassFilter.value || taskClassMap.value[t.id]?.has(taskClassFilter.value)) &&
+  matches(taskSearch.value, t.title, t.note) &&
+  (!statusFilter.value || taskStatus(t) === statusFilter.value)))
+const progress = computed(() => taskProgress(taskStudents.value, records.value))
+const classOptions = computed(() => classes.value.map(c => ({ label: c.name, value: c.id })))
 
 // ---- 班级总览 ----
-const classStats = computed(() => classes.value.map(c => {
-  const ids = new Set(students.value.filter(s => s.class_id === c.id).map(s => s.id))
-  const recs = [...records.value.filter(r => r.completed !== false && ids.has(r.student_id)), ...logs.value.filter(l => ids.has(l.user_id))]
-  const avg = (arr, f) => arr.length ? Math.round(arr.reduce((a, b) => a + Number(f(b)), 0) / arr.length) : 0
-  return {
-    ...c, count: ids.size,
-    avgCpm: avg(recs, r => r.cpm),
-    avgAcc: recs.length ? (recs.reduce((a, b) => a + Number(b.accuracy), 0) / recs.length).toFixed(1) : '—',
-    checkedToday: checkinsToday.value.filter(x => ids.has(x.user_id)).length,
-  }
-}))
+const checked = computed(() => new Set(checkinsToday.value.map(x => x.user_id)))
+const classStats = computed(() => summarizeClasses(classes.value, students.value, records.value, logs.value, checked.value))
+const classSearch = ref('')
+const classSort = ref('name')
+const sortOptions = [
+  { label: '按班级名称', value: 'name' }, { label: '打卡率从低到高', value: 'checkRate' },
+  { label: '平均速度从高到低', value: 'avgCpm' }, { label: '人数从多到少', value: 'count' },
+]
+const visibleClasses = computed(() => {
+  const rows = classStats.value.filter(c => matches(classSearch.value, c.name, teacherMap.value[c.teacher_id]?.name))
+  const key = classSort.value
+  if (key === 'name') return rows
+  return rows.sort((a, b) => key === 'checkRate' ? a.checkRate - b.checkRate : (b[key] ?? -1) - (a[key] ?? -1))
+})
 
 // ---- 学生导入 ----
 const importText = ref('')
@@ -165,12 +182,6 @@ async function removeStudent(s) {
 // ---- 导入折叠 ----
 const showImport = ref(false)
 
-// ---- 班级仪表盘 ----
-const classDashboard = computed(() => classes.value.map(c => ({
-  ...c,
-  count: students.value.filter(s => s.class_id === c.id).length
-})))
-
 // ---- 学生详情（打字曲线） ----
 const viewStu = ref(null)
 const stuChartEl = ref(null)
@@ -218,11 +229,28 @@ watch(viewStu, val => {
 })
 
 const stuClassFilter = ref(null)
-const filteredStudents = computed(() => stuClassFilter.value
-  ? students.value.filter(s => s.class_id === stuClassFilter.value) : students.value)
+const studentSearch = ref('')
+const attendance = ref(null)
+watch(loading, pending => {
+  if (!pending && loadFailures.value.includes('今日打卡')) attendance.value = null
+})
+const attendanceOptions = [{ label: '今日已打卡', value: 'yes' }, { label: '今日未打卡', value: 'no' }]
+const filteredStudents = computed(() => students.value.filter(s =>
+  (!stuClassFilter.value || s.class_id === stuClassFilter.value) &&
+  matches(studentSearch.value, s.student_no, s.name) &&
+  (!attendance.value || checked.value.has(s.id) === (attendance.value === 'yes'))))
+
+function keepVisibleSelection(rows, selected) {
+  watch(rows, list => {
+    if (!selected.value.size) return
+    const visible = new Set(list.map(row => row.id))
+    selected.value = new Set([...selected.value].filter(id => visible.has(id)))
+  })
+}
 
 // ---- 学生批量操作 ----
 const stuSelected = ref(new Set())
+keepVisibleSelection(filteredStudents, stuSelected)
 const allSelected = computed(() => filteredStudents.value.length > 0 && filteredStudents.value.every(s => stuSelected.value.has(s.id)))
 const someSelected = computed(() => !allSelected.value && filteredStudents.value.some(s => stuSelected.value.has(s.id)))
 function toggleAll() {
@@ -282,13 +310,21 @@ const categoryOptions = computed(() => {
 })
 
 // ---- 文稿表格筛选（分类多选 / 语言 / 难度 / 来源） ----
-const tFilter = ref({ cats: [], lang: null, diff: null, source: null })
+const textSearch = ref('')
+const emptyFilters = () => ({ cats: [], lang: null, diff: null, source: null, scope: null })
+const tFilter = ref(emptyFilters())
+const scopes = [
+  { label: '全站通用', value: 'global' }, { label: '指定教师', value: 'selected' },
+  { label: '私有文稿', value: 'private' }, { label: '个人文稿', value: 'user' },
+]
 function sourceOf(t) {
   if (t.source !== 'builtin') return 'student'
   return teacherMap.value[t.owner_id]?.role === 'teacher' ? 'teacher' : 'builtin'
 }
 const tableTexts = computed(() => visibleTexts.value.filter(t => {
   const f = tFilter.value
+  if (!matches(textSearch.value, t.title, t.content)) return false
+  if (f.scope && f.scope !== (t.source === 'builtin' ? textScope(t) : 'user')) return false
   if (f.cats.length && !f.cats.includes(t.category || '__none__')) return false
   if (f.lang && t.lang !== f.lang) return false
   if (f.diff && t.difficulty !== f.diff) return false
@@ -432,26 +468,14 @@ async function saveSharing() {
   if (ok) showSharing.value = false
 }
 
-// ---- 教师账号管理（超管） ----
-const teacherMap = computed(() => Object.fromEntries(teachers.value.map(t => [t.id, t])))
-async function resetTeacherPwd(t) {
-  const { data, error } = await supabase.rpc('fn_reset_password', { p_actor: user.user.id, p_user_id: t.id })
-  if (error || !data.ok) message.error('重置失败' + (data?.msg ? '：' + data.msg : ''))
-  else message.success(`${t.name} 的密码已重置为 123`)
-}
-async function renameTeacher(t) {
-  const { error } = await supabase.from('users').update({ name: t.name }).eq('id', t.id)
-  if (error) message.error(error.message)
-  else message.success('已保存')
-}
-async function removeTeacher(t) {
-  const { data, error } = await supabase.rpc('fn_delete_teacher', { p_actor: user.user.id, p_user_id: t.id })
-  if (error || !data?.ok) return message.error('删除失败：' + (error?.message || data?.msg || '未知错误'))
-  message.success('已删除教师账号')
-  loadAll()
-}
-
 // ---- 游戏配置：太空射击关卡参数 + 赛跑文稿指定 ----
+const gameFields = [
+  { key: 'baseSpeed', label: '初始速度', hint: '数值越大，敌机移动越快', min: 0.1, max: 2, step: 0.05, precision: 2 },
+  { key: 'speedIncrement', label: '每关速度增量', hint: '每次升级时增加的速度', min: 0, max: 1, step: 0.01, precision: 2 },
+  { key: 'spawnBase', label: '生成间隔（毫秒）', hint: '间隔越短，敌机越密集', min: 500, max: 5000, step: 100 },
+  { key: 'levelScoreStep', label: '升关所需积分', hint: '达到指定积分后进入下一关', min: 20, max: 500, step: 10 },
+  { key: 'maxLives', label: '初始生命值', hint: '每局开始时拥有的生命数', min: 1, max: 10, step: 1 },
+]
 const DEFAULT_GAME_CFG = {
   spaceType: { baseSpeed: 0.35, speedIncrement: 0.12, spawnBase: 2000, levelScoreStep: 100, maxLives: 3 },
   racePinnedTextId: null,
@@ -464,6 +488,7 @@ async function loadGameConfig() {
   }
 }
 async function saveGameConfig() {
+  if (gameFields.some(f => gameCfg.value.spaceType[f.key] == null)) return message.warning('请补全太空射击关卡参数')
   const { error } = await supabase.from('app_config').upsert({ key: 'game_config', value: gameCfg.value, updated_at: new Date().toISOString() })
   if (error) return message.error('保存失败：' + error.message)
   message.success('游戏配置已保存，下次开始游戏时生效')
@@ -476,6 +501,15 @@ const raceTextOptions = computed(() => [
 // ---- 词库配置：中文词语（app_config）+ 英文单词带释义（words 表） ----
 const gameWordsZh = ref('')
 const wordPairs = ref('')   // 每行：单词,中文释义
+const wordStats = computed(() => {
+  const pairs = parseWordPairs()
+  return {
+    valid: pairs.length,
+    missing: pairs.filter(p => !p.meaning).length,
+    invalid: wordPairs.value.split('\n').filter(line => line.trim()).length - pairs.length,
+    repeated: pairs.length - new Set(pairs.map(p => p.word.toLowerCase())).size,
+  }
+})
 async function loadGameWordsConfig() {
   await loadGameConfig()
   const { data } = await supabase.from('app_config').select('value').eq('key', 'game_words').maybeSingle()
@@ -545,25 +579,30 @@ async function deleteText(t) {
 // ---- 任务管理 ----
 const showTask = ref(false)
 const taskForm = ref(null)
-function newTask() {
+const savingTask = ref(false)
+function newTask(classId = null, textId = null) {
+  openClass(classId, 'tasks')
+  taskTextCat.value = null
   taskForm.value = {
     id: null,
-    title: '', note: '', text_id: null,
+    title: '', note: '', text_id: textId,
     range: [Date.now(), Date.now() + 7 * 86400000],
     duration_min: 5, allow_retry: true, score_rule: 'best', status: 'open',
-    target_cpm: 60, allow_pause: false, show_pinyin: true, class_ids: [], excluded: [],
+    target_cpm: 60, allow_pause: false, show_pinyin: true, class_ids: classId ? [classId] : [], excluded: [],
   }
   showTask.value = true
 }
 async function editTask(t) {
-  const { data: ts } = await supabase.from('task_students').select('student_id').eq('task_id', t.id)
-  const stuIds = new Set((ts || []).map(r => r.student_id))
+  taskTextCat.value = null
+  let stuIds
+  try { stuIds = await readAssignments(supabase, t.id) }
+  catch (error) { return message.error('无法读取原指派名单，请重试。' + error.message) }
   const stuInTask = students.value.filter(s => stuIds.has(s.id))
   const class_ids = [...new Set(stuInTask.map(s => s.class_id))]
   const allStuInClasses = students.value.filter(s => class_ids.includes(s.class_id))
   const excluded = allStuInClasses.filter(s => !stuIds.has(s.id)).map(s => s.id)
   taskForm.value = {
-    id: t.id,
+    id: t.id, teacher_id: t.teacher_id,
     title: t.title, note: t.note || '', text_id: t.text_id,
     range: [new Date(t.start_at).getTime(), new Date(t.deadline).getTime()],
     duration_min: Math.round(t.duration_sec / 60),
@@ -576,36 +615,50 @@ const taskFormStudents = computed(() => taskForm.value
   ? students.value.filter(s => taskForm.value.class_ids.includes(s.class_id)) : [])
 
 async function saveTask() {
+  if (savingTask.value) return
+  if (loading.value || loadFailures.value.includes('学生')) return message.warning('请先加载完整的学生名单')
   const f = taskForm.value
-  if (!f.title || !f.text_id || !f.class_ids.length) return message.warning('请填写标题、选择文稿和班级')
+  if (!f.title.trim() || !f.text_id || !f.class_ids.length) return message.warning('请填写标题、选择文稿和班级')
   if (!Number.isInteger(f.target_cpm) || f.target_cpm < 1 || f.target_cpm > 600) return message.warning('满分速度须为 1 至 600 的整数')
+  if (!f.duration_min || f.duration_min < 1 || f.duration_min > 60) return message.warning('练习时长须在 1 至 60 分钟之间')
   if (!f.range || !(f.range[0] < f.range[1])) return message.warning('结束时间必须晚于开始时间')
+  const targets = new Set(taskFormStudents.value.filter(s => !f.excluded.includes(s.id)).map(s => s.id))
+  if (!targets.size) return message.warning('请至少选择一名学生')
   const fields = {
-    title: f.title, note: f.note, text_id: f.text_id, teacher_id: f.id ? tasks.value.find(t => t.id === f.id)?.teacher_id : user.user.id,
+    title: f.title.trim(), note: f.note, text_id: f.text_id, teacher_id: f.id ? f.teacher_id : user.user.id,
     start_at: new Date(f.range[0]).toISOString(), deadline: new Date(f.range[1]).toISOString(),
     duration_sec: f.duration_min * 60, allow_retry: f.allow_retry, score_rule: f.score_rule, status: f.status, show_pinyin: f.show_pinyin, allow_pause: f.allow_pause, target_cpm: f.target_cpm,
   }
-  let taskId
-  if (f.id) {
-    const { error } = await supabase.from('tasks').update(fields).eq('id', f.id)
-    if (error) return message.error(error.message)
-    taskId = f.id
-    await supabase.from('task_students').delete().eq('task_id', taskId)
-  } else {
-    const { data: task, error } = await supabase.from('tasks').insert(fields).select().single()
-    if (error) return message.error(error.message)
-    taskId = task.id
+  savingTask.value = true
+  try {
+    // 新任务先保存为草稿，完成指派后才开放。保留草稿 ID，重试时复用。
+    if (!f.id && !f.draftId) {
+      const { data, error } = await supabase.from('tasks').insert({ ...fields, status: 'draft' }).select('id').single()
+      if (error) throw error
+      f.draftId = data.id
+    }
+    const id = f.id || f.draftId
+    await syncAssignments(supabase, id, targets)
+    const { error } = await supabase.from('tasks').update(fields).eq('id', id).select('id').single()
+    if (error) throw error
+    const label = f.id ? '任务已更新' : fields.status === 'draft' ? '草稿已保存' : '任务已发布'
+    message.success(label + '，指派 ' + targets.size + ' 名学生')
+    showTask.value = false
+    if (!f.id && !f.class_ids.includes(taskClassFilter.value)) taskClassFilter.value = null
+    loadAll()
+  } catch (error) {
+    if (f.id || f.draftId) loadAll()
+    message.error((f.id || f.draftId ? '任务或指派名单可能只保存了部分更改，请在当前窗口重试。' : '任务保存失败。') + error.message)
+  } finally {
+    savingTask.value = false
   }
-  const targets = taskFormStudents.value.filter(s => !f.excluded.includes(s.id))
-  if (targets.length) {
-    await supabase.from('task_students').insert(targets.map(s => ({ task_id: taskId, student_id: s.id })))
-  }
-  message.success(f.id ? `任务已更新，指派 ${targets.length} 名学生` : `任务已发布，共指派 ${targets.length} 名学生`)
-  showTask.value = false
-  loadAll()
 }
 async function setTaskStatus(t, status) {
-  await supabase.from('tasks').update({ status }).eq('id', t.id)
+  if (status === 'open' && (!progress.value[t.id]?.total || loadFailures.value.includes('学生指派'))) {
+    return message.warning('请先编辑任务并确认指派名单')
+  }
+  const { error } = await supabase.from('tasks').update({ status }).eq('id', t.id)
+  if (error) return message.error(error.message)
   loadAll()
 }
 
@@ -624,11 +677,12 @@ async function doReopen() {
   if (!reopenDeadline.value) return message.warning('请设置新的截止时间')
   if (reopenDeadline.value <= Date.now()) return message.warning('截止时间必须在当前时间之后')
   const t = reopenTarget.value
-  await supabase.from('tasks').update({
+  const { error } = await supabase.from('tasks').update({
     status: 'open',
     start_at: new Date().toISOString(),
     deadline: new Date(reopenDeadline.value).toISOString(),
   }).eq('id', t.id)
+  if (error) return message.error(error.message)
   message.success('任务已重新开启')
   showReopen.value = false
   loadAll()
@@ -640,6 +694,7 @@ async function deleteTask(t) {
 
 // ---- 任务多选批量操作 ----
 const taskSelected = ref(new Set())
+keepVisibleSelection(filteredTasks, taskSelected)
 const allTasksSelected = computed(() =>
   filteredTasks.value.length > 0 && filteredTasks.value.every(t => taskSelected.value.has(t.id)))
 const someTasksSelected = computed(() =>
@@ -779,21 +834,13 @@ async function exportTaskAllCsv(task) {
 }
 
 // ---- 成就配置 ----
+const achievementSearch = ref('')
+const visibleAchievements = computed(() => achievements.value.filter(a => matches(achievementSearch.value, a.title, a.description)))
 async function saveAch(a) {
-  await supabase.from('achievements').update({ title: a.title, description: a.description, threshold: a.threshold, icon: a.icon }).eq('id', a.id)
+  if (!a.title.trim() || a.threshold == null) return message.warning('请填写成就名称和阈值')
+  const { error } = await supabase.from('achievements').update({ title: a.title, description: a.description, threshold: a.threshold, icon: a.icon }).eq('id', a.id)
+  if (error) return message.error(error.message)
   message.success('已保存')
-}
-
-// ---- 教师账号（超管） ----
-const teacherForm = ref({ account: '', name: '', password: '' })
-async function createTeacher() {
-  const f = teacherForm.value
-  if (!f.account || !f.name || !f.password) return message.warning('请填写完整')
-  const { data, error } = await supabase.rpc('fn_create_teacher', { p_actor: user.user.id, p_account: f.account, p_name: f.name, p_password: f.password })
-  if (error || !data.ok) return message.error(error?.message || data.msg)
-  message.success('教师账号已创建')
-  teacherForm.value = { account: '', name: '', password: '' }
-  loadAll()  // 列表即时刷新
 }
 
 const LANGS = [{ label: '中文', value: 'zh' }, { label: '英文', value: 'en' }, { label: '数字符号', value: 'num' }, { label: '混合', value: 'mix' }]
@@ -809,20 +856,29 @@ onMounted(async () => {
   } catch { /* 时间服务不可用时保留发布状态 */ }
 })
 onBeforeUnmount(() => { clockDisposed = true; clearInterval(clockTimer) })
-function taskTag(t) {
-  if (t.status !== 'open') return STATUS_TAG[t.status]
-  if (!taskNow.value) return ['已发布', 'info']
+function taskStatus(t) {
+  if (t.status !== 'open') return t.status
+  if (!taskNow.value) return 'published'
   const state = taskState(t, taskNow.value)
-  if (state === 'upcoming') return ['未开始', 'info']
-  return state === 'closed' ? STATUS_TAG.closed : STATUS_TAG.open
+  return state === 'active' ? 'open' : state
 }
-const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'], closed: ['已截止', 'warning'], archived: ['已归档', 'default'] }
+const STATUS_TAG = {
+  open: ['进行中', 'success'], upcoming: ['未开始', 'info'], closed: ['已截止', 'warning'],
+  draft: ['草稿', 'default'], archived: ['已归档', 'default'], published: ['已发布', 'info'],
+}
+const statusOptions = computed(() => Object.entries(STATUS_TAG)
+  .filter(([key]) => taskNow.value ? key !== 'published' : !['open','upcoming'].includes(key))
+  .map(([value, [label]]) => ({ label, value })))
+function taskTag(t) { return STATUS_TAG[taskStatus(t)] }
 </script>
 
 <template>
   <div>
     <PageHeading title="教学管理" art="admin">
       <span v-if="!loading && !loadFailures.length">{{ classes.length }} 个班级　·　{{ students.length }} 名学生　·　{{ tasks.length }} 项任务</span>
+      <template #action>
+        <n-button :loading="loading" @click="loadAll"><template #icon><SiteIcon name="refresh" :size="16"/></template>刷新数据</n-button>
+      </template>
     </PageHeading>
     <n-space v-if="loadFailures.length" align="center" style="margin-bottom:12px" role="alert">
       <span>{{ loadFailures.join('、') }}加载失败，相关数据可能不完整。</span>
@@ -833,33 +889,52 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
         <!-- 班级总览 -->
         <n-tab-pane name="overview">
           <template #tab><SiteIcon name="admin" :size="17"/>班级总览</template>
-          <n-empty v-if="!loading && !loadFailures.includes('班级') && !classes.length" description="还没有班级，先到「学生管理」导入学生" />
-          <div v-else class="classes">
-            <n-card v-for="c in classStats" :key="c.id" :title="c.name" size="small">
-              <div class="numbers">
-                <n-statistic label="人数" :value="c.count" />
-                <n-statistic label="今日打卡" :value="`${c.checkedToday}/${c.count}`" />
-                <n-statistic label="平均 CPM" :value="c.avgCpm" />
-                <n-statistic label="平均准确率" :value="c.avgAcc === '—' ? '—' : c.avgAcc + '%'" />
+          <AdminToolbar v-model="classSearch" placeholder="搜索班级或教师" :count="'共 ' + visibleClasses.length + ' 个班级'">
+            <n-select v-model:value="classSort" :options="sortOptions" />
+            <template #actions>
+              <n-button @click="openClass(null, 'students'); showImport = true">导入学生</n-button>
+              <n-button type="primary" @click="newTask()"><template #icon><SiteIcon name="plus" :size="17"/></template>发布任务</n-button>
+            </template>
+          </AdminToolbar>
+          <n-empty v-if="!loading && !loadFailures.includes('班级') && !visibleClasses.length"
+            :description="classes.length ? '没有匹配的班级或教师' : '还没有班级，导入学生即可创建班级'" />
+          <div class="classes">
+            <article v-for="c in visibleClasses" :key="c.id">
+              <header>
+                <span class="class-icon"><SiteIcon name="users" :size="22"/></span>
+                <div><h3>{{ c.name }}</h3>
+                  <small>{{ c.count }} 名学生 <template v-if="teacherMap[c.teacher_id]"> · {{ teacherMap[c.teacher_id].name }}</template></small>
+                </div>
+              </header>
+              <div class="metrics">
+                <div>平均速度<strong>{{ c.avgCpm ?? '—' }} <small>CPM</small></strong></div>
+                <div>平均准确率<strong>{{ c.avgAcc === null ? '—' : c.avgAcc + '%' }}</strong></div>
               </div>
-              <template #action>
-                <n-space justify="space-between">
-                  <n-button size="small" secondary @click="openClass(c.id,'students')">学生名单</n-button>
-                  <n-button size="small" type="primary" secondary @click="openClass(c.id,'tasks')">班级任务 →</n-button>
-                </n-space>
-              </template>
-            </n-card>
+              <div class="attendance">
+                <span>今日打卡</span>
+                <b>{{ loadFailures.includes('今日打卡') ? '暂无数据' : c.checkedToday + ' / ' + c.count + ' 人' }}</b>
+              </div>
+              <div class="track"><i :style="{width:c.checkRate * 100 + '%'}"></i></div>
+              <footer>
+                <n-button text @click="openClass(c.id,'students')">学生名单</n-button>
+                <n-button text @click="openClass(c.id,'tasks')">班级任务</n-button>
+                <n-button size="small" type="primary" secondary @click="newTask(c.id)">发布任务</n-button>
+              </footer>
+            </article>
           </div>
         </n-tab-pane>
 
         <!-- 学生管理 -->
         <n-tab-pane name="students">
           <template #tab><SiteIcon name="users" :size="17"/>学生管理</template>
-          <!-- 导入（折叠） -->
+          <AdminToolbar v-model="studentSearch" placeholder="搜索学号或姓名" :count="'共 ' + filteredStudents.length + ' 名学生'">
+            <n-select v-model:value="stuClassFilter" filterable clearable placeholder="全部班级" :options="classOptions" />
+            <n-select v-model:value="attendance" clearable placeholder="今日打卡情况" :options="attendanceOptions" :disabled="loadFailures.includes('今日打卡')" />
+            <template #actions>
+              <n-button type="primary" @click="showImport = !showImport">{{ showImport ? '收起导入' : '批量导入学生' }}</n-button>
+            </template>
+          </AdminToolbar>
           <div style="margin-bottom: 14px">
-            <n-button size="small" @click="showImport = !showImport" style="margin-bottom: 8px">
-              {{ showImport ? '▲ 收起导入' : '▼ 批量导入学生' }}
-            </n-button>
             <n-card v-if="showImport" size="small">
               <p style="opacity:.65;font-size:13px;margin-top:0">每行一名学生：<code>学号,姓名,班级</code>（支持逗号/Tab 分隔，班级不存在会自动创建；默认密码 123）</p>
               <n-space style="margin-bottom: 10px">
@@ -873,33 +948,10 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
             </n-card>
           </div>
 
-          <!-- 班级仪表盘 -->
-          <div v-if="classDashboard.length" style="margin-bottom: 14px">
-            <div style="font-size:13px;opacity:.55;margin-bottom:8px">
-              共 {{ classDashboard.length }} 个班级 · {{ students.length }} 名学生
-            </div>
-            <div style="display:flex;flex-wrap:wrap;gap:8px">
-              <div v-for="c in classDashboard" :key="c.id"
-                @click="stuClassFilter = stuClassFilter === c.id ? null : c.id"
-                :style="{
-                  padding: '8px 14px', borderRadius: '8px', cursor: 'pointer', fontSize: '13px',
-                  border: stuClassFilter === c.id ? '2px solid var(--kp-primary,#4F46E5)' : '2px solid rgba(127,127,127,.15)',
-                  background: stuClassFilter === c.id ? 'rgba(79,70,229,.08)' : 'rgba(127,127,127,.05)',
-                  transition: 'all .15s'
-                }">
-                <div style="font-weight:600">{{ c.name }}</div>
-                <div style="opacity:.6;margin-top:2px">{{ c.count }} 人</div>
-              </div>
-            </div>
-          </div>
-
-          <!-- 学生列表 -->
-          <n-card size="small" title="学生列表">
+          <div>
             <n-space align="center" style="margin-bottom: 10px">
-              <n-select v-model:value="stuClassFilter" clearable placeholder="按班级筛选" style="width: 200px"
-                :options="classes.map(c => ({ label: c.name, value: c.id }))" />
-              <n-popconfirm v-if="stuClassFilter" @positive-click="deleteClass(stuClassFilter)">
-                <template #trigger><n-button size="small" type="error">🗑 删除整班</n-button></template>
+              <n-popconfirm v-if="stuClassFilter && !studentSearch.trim() && !attendance && !stuSelected.size" @positive-click="deleteClass(stuClassFilter)">
+                <template #trigger><n-button size="small" type="error" quaternary>删除整班</n-button></template>
                 确定删除「{{ classMap[stuClassFilter] }}」及该班所有学生？此操作不可撤销。
               </n-popconfirm>
               <template v-if="stuSelected.size > 0">
@@ -911,13 +963,13 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
                 <n-button size="small" @click="stuSelected = new Set()">取消选择</n-button>
               </template>
             </n-space>
-            <div class="table-scroll"><n-table size="small" :single-line="false">
+            <div class="table-scroll"><n-table size="small">
               <thead>
                 <tr>
                   <th style="width:36px">
                     <n-checkbox :checked="allSelected" :indeterminate="someSelected" @update:checked="toggleAll" />
                   </th>
-                  <th>学号</th><th>姓名</th><th>班级</th><th>操作</th>
+                  <th>学号</th><th>姓名</th><th>班级</th><th>今日打卡</th><th>操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -928,16 +980,20 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
                     <span @click="viewStu = s" style="cursor:pointer;color:var(--kp-primary,#4F46E5);font-weight:500">{{ s.name }}</span>
                   </td>
                   <td>{{ classMap[s.class_id] || '—' }}</td>
+                  <td><span v-if="loadFailures.includes('今日打卡')">—</span>
+                    <n-tag v-else size="small" round :bordered="false" :type="checked.has(s.id) ? 'success' : 'default'">{{ checked.has(s.id) ? '已打卡' : '未打卡' }}</n-tag>
+                  </td>
                   <td>
                     <n-space size="small">
-                      <n-button size="tiny" @click="resetPwd(s)">重置密码</n-button>
+                      <n-popconfirm @positive-click="resetPwd(s)"><template #trigger><n-button size="tiny">重置密码</n-button></template>确认重置 {{ s.name }}（{{ s.student_no }}）的密码？</n-popconfirm>
                       <n-popconfirm @positive-click="removeStudent(s)"><template #trigger><n-button size="tiny" type="error" quaternary>删除</n-button></template>确定删除 {{ s.name }}？所有成绩也会删除。</n-popconfirm>
                     </n-space>
                   </td>
                 </tr>
               </tbody>
             </n-table></div>
-          </n-card>
+            <n-empty v-if="!filteredStudents.length" description="暂无符合条件的学生" />
+          </div>
 
           <!-- 学生打字曲线弹窗 -->
           <n-modal :show="!!viewStu" preset="card" style="max-width:700px"
@@ -958,18 +1014,19 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
         <!-- 文稿管理 -->
         <n-tab-pane name="texts">
           <template #tab><SiteIcon name="book" :size="17"/>文稿管理</template>
-          <n-space style="margin-bottom: 12px" align="center">
-            <n-button type="primary" @click="newText">＋ 添加文稿</n-button>
-            <span style="opacity:.55;font-size:13px">{{ user.isSuper ? '可见范围可直接切换；勾选文稿后可批量修改' : '仅可管理自己的文稿；获授权的共享文稿可用于布置任务' }}</span>
-          </n-space>
-          <n-space style="margin-bottom: 12px" align="center">
-            <n-select v-model:value="tFilter.cats" multiple clearable placeholder="分类（可多选）"
-              :options="catFilterOptions" style="min-width: 200px" size="small" />
-            <n-select v-model:value="tFilter.lang" clearable placeholder="语言" :options="LANGS" style="width: 120px" size="small" />
-            <n-select v-model:value="tFilter.diff" clearable placeholder="难度" :options="DIFF_OPTS" style="width: 110px" size="small" />
-            <n-select v-model:value="tFilter.source" clearable placeholder="来源" :options="SOURCE_OPTS" style="width: 110px" size="small" />
-            <span style="opacity:.55;font-size:13px">共 {{ tableTexts.length }} 篇</span>
-          </n-space>
+          <AdminToolbar v-model="textSearch" placeholder="搜索标题或正文" :count="'共 ' + tableTexts.length + ' 篇'">
+            <n-select v-model:value="tFilter.cats" multiple clearable filterable max-tag-count="responsive" placeholder="全部分类" :options="catFilterOptions" />
+            <n-select v-model:value="tFilter.scope" clearable placeholder="可见范围" :options="scopes" />
+            <template #actions>
+              <n-button type="primary" @click="newText"><template #icon><SiteIcon name="plus" :size="17"/></template>添加文稿</n-button>
+            </template>
+          </AdminToolbar>
+          <div class="subfilters">
+            <n-select v-model:value="tFilter.lang" clearable placeholder="语言" :options="LANGS" size="small" />
+            <n-select v-model:value="tFilter.diff" clearable placeholder="难度" :options="DIFF_OPTS" size="small" />
+            <n-select v-model:value="tFilter.source" clearable placeholder="来源" :options="SOURCE_OPTS" size="small" />
+            <n-button size="small" quaternary @click="tFilter = emptyFilters(); textSearch = ''">清空筛选</n-button>
+          </div>
           <n-card v-if="selectedTexts.length" size="small" style="margin-bottom:12px" aria-label="文稿批量操作">
             <n-space align="center" :size="12">
               <n-tag type="info">已选 {{ selectedTexts.length }} 篇</n-tag>
@@ -991,7 +1048,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
               <span v-if="textBusy" role="status">正在保存…</span>
             </n-space>
           </n-card>
-          <div class="table-scroll"><n-table size="small" :single-line="false">
+          <div class="table-scroll texts"><n-table size="small">
             <thead><tr><th style="width:36px"><n-checkbox :checked="allTextsSelected" :indeterminate="someTextsSelected"
               :disabled="textBusy || !selectableTexts.length" aria-label="全选当前筛选结果中的可编辑文稿" @update:checked="toggleAllTexts" /></th><th>标题</th><th>分类</th><th>语言</th><th>难度</th><th>来源</th><th>字数</th><th>可见范围</th><th>操作</th></tr></thead>
             <tbody>
@@ -1009,6 +1066,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
                 <td>
                   <n-space size="small">
                     <n-button size="tiny" @click="viewText(t)">查看</n-button>
+                    <n-button size="tiny" type="primary" secondary @click="newTask(null, t.id)">布置任务</n-button>
                     <n-button v-if="canEditText(t)" size="tiny" :disabled="textBusy" @click="editText(t)">编辑</n-button>
                     <span v-if="!canEditText(t)" style="opacity:.55">共享只读</span>
                     <n-popconfirm v-if="canEditText(t)" :disabled="textBusy" @positive-click="deleteText(t)"><template #trigger><n-button size="tiny" type="error" quaternary :disabled="textBusy">删除</n-button></template>确定删除？</n-popconfirm>
@@ -1017,17 +1075,19 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
               </tr>
             </tbody>
           </n-table></div>
+          <n-empty v-if="!tableTexts.length" description="暂无符合条件的文稿" />
         </n-tab-pane>
 
         <!-- 任务管理 -->
         <n-tab-pane name="tasks">
           <template #tab><SiteIcon name="tasks" :size="17"/>任务管理</template>
-          <n-space align="center" style="margin-bottom: 12px">
-            <n-button type="primary" @click="newTask">＋ 发布任务</n-button>
-            <n-select v-model:value="taskClassFilter" clearable placeholder="按班级筛选" style="width: 180px"
-              :options="classes.map(c => ({ label: c.name, value: c.id }))" />
-            <span style="font-size:13px;opacity:.55">共 {{ filteredTasks.length }} 个任务</span>
-          </n-space>
+          <AdminToolbar v-model="taskSearch" placeholder="搜索任务标题或备注" :count="'共 ' + filteredTasks.length + ' 项任务'">
+            <n-select v-model:value="taskClassFilter" clearable filterable placeholder="全部班级" :options="classOptions" />
+            <n-select v-model:value="statusFilter" clearable placeholder="全部状态" :options="statusOptions" />
+            <template #actions>
+              <n-button type="primary" @click="newTask(taskClassFilter)"><template #icon><SiteIcon name="plus" :size="17"/></template>发布任务</n-button>
+            </template>
+          </AdminToolbar>
 
           <!-- 批量操作栏 -->
           <n-card v-if="taskSelected.size > 0" size="small" style="margin-bottom: 10px; border: 2px solid var(--kp-primary,#4F46E5)">
@@ -1052,38 +1112,46 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
           </n-card>
           <!-- 全选行（未选时显示） -->
           <div v-else-if="filteredTasks.length" style="padding: 4px 8px; margin-bottom: 6px">
-            <n-checkbox :checked="false" @update:checked="toggleAllTasks">全选本页任务</n-checkbox>
+            <n-checkbox :checked="false" @update:checked="toggleAllTasks">全选筛选结果</n-checkbox>
           </div>
 
-          <n-empty v-if="!filteredTasks.length" description="还没有任务" />
-          <n-card v-for="t in filteredTasks" :key="t.id" size="small" style="margin-bottom: 10px"
-            :style="taskSelected.has(t.id) ? 'border: 1.5px solid var(--kp-primary,#4F46E5); background: rgba(79,70,229,.04)' : ''">
-            <n-space justify="space-between" align="center">
-              <n-space align="center" size="small">
-                <n-checkbox :checked="taskSelected.has(t.id)" @update:checked="() => toggleTask(t.id)" />
-                <div>
-                  <b>{{ t.title }}</b>
-                  <n-tag size="tiny" round :type="taskTag(t)[1]" style="margin-left: 8px">{{ taskTag(t)[0] }}</n-tag>
-                  <div style="font-size:12px;opacity:.6;margin-top:4px">
-                    {{ new Date(t.start_at).toLocaleString('zh-CN') }} ~ {{ new Date(t.deadline).toLocaleString('zh-CN') }}
-                    ｜ {{ Math.round(t.duration_sec / 60) }} 分钟 ｜ 满分 {{ t.target_cpm }} CPM ｜ {{ t.allow_pause ? '允许暂停' : '不可暂停' }} ｜ {{ t.score_rule === 'best' ? '取最高分' : '取最后一次' }}
-                    ｜ 提交 {{ records.filter(r => r.task_id === t.id).length }} 次
-                  </div>
+          <n-empty v-if="!filteredTasks.length" description="暂无符合条件的任务" />
+          <article v-for="t in filteredTasks" :key="t.id" class="task-row" :class="{ selected:taskSelected.has(t.id) }">
+            <div class="task-main">
+              <n-checkbox :checked="taskSelected.has(t.id)" @update:checked="() => toggleTask(t.id)" :aria-label="'选择任务 ' + t.title"/>
+              <div>
+                <div class="task-title"><strong>{{ t.title }}</strong>
+                  <n-tag size="small" round :bordered="false" :type="taskTag(t)[1]">{{ taskTag(t)[0] }}</n-tag>
                 </div>
-              </n-space>
-              <n-space size="small">
-                <n-button v-if="t.status === 'open' || t.status === 'closed'" size="tiny" type="info" @click="$router.push(`/admin/live/${t.id}`)">📺 实时大屏</n-button>
-                <n-button size="tiny" @click="viewTask = t">查看成绩</n-button>
-                <n-button size="tiny" @click="exportTaskAllCsv(t)">导出成绩</n-button>
-                <n-button size="tiny" @click="editTask(t)">编辑</n-button>
-                <n-button v-if="t.status === 'open'" size="tiny" @click="setTaskStatus(t, 'closed')">截止</n-button>
-                <n-button v-if="t.status === 'closed'" size="tiny" type="warning" @click="openReopen(t)">重新开启</n-button>
-                <n-button v-if="t.status === 'closed'" size="tiny" @click="setTaskStatus(t, 'archived')">归档</n-button>
-                <n-button v-if="t.status === 'draft'" size="tiny" type="primary" @click="setTaskStatus(t, 'open')">发布</n-button>
-                <n-popconfirm @positive-click="deleteTask(t)"><template #trigger><n-button size="tiny" type="error" quaternary>删除</n-button></template>确定删除任务及其全部成绩？</n-popconfirm>
-              </n-space>
-            </n-space>
-          </n-card>
+                <div class="schedule"><SiteIcon name="calendar" :size="15"/>
+                  {{ new Date(t.start_at).toLocaleString('zh-CN') }} 至 {{ new Date(t.deadline).toLocaleString('zh-CN') }}
+                </div>
+                <div class="task-settings">
+                  <span v-for="id in taskClassMap[t.id]" :key="id">{{ classMap[id] }}</span>
+                  <span>{{ Math.round(t.duration_sec / 60) }} 分钟</span><span>满分 {{ t.target_cpm ?? 60 }} CPM</span>
+                  <span>{{ t.allow_pause ? '允许暂停' : '不可暂停' }}</span>
+                  <span>{{ !t.allow_retry ? '仅一次' : t.score_rule === 'best' ? '取最高分' : '取最后一次' }}</span>
+                </div>
+              </div>
+            </div>
+            <div class="completion" v-if="!loadFailures.includes('学生指派') && !loadFailures.includes('任务成绩')">
+              <b>完成 {{ progress[t.id]?.done || 0 }} / {{ progress[t.id]?.total || 0 }} 人</b>
+              <div class="track"><i :style="{ width: (progress[t.id]?.total ? 100 * progress[t.id].done / progress[t.id].total : 0) + '%' }"></i></div>
+              提交 {{ progress[t.id]?.submissions || 0 }} 次
+            </div>
+            <span v-else>完成情况暂不可用</span>
+            <div class="task-actions">
+                <n-button v-if="t.status === 'open' || t.status === 'closed'" size="small" type="info" @click="$router.push(`/admin/live/${t.id}`)">实时大屏</n-button>
+                <n-button size="small" secondary type="primary" @click="viewTask = t">查看成绩</n-button>
+                <n-button size="small" @click="exportTaskAllCsv(t)">导出成绩</n-button>
+                <n-button size="small" @click="editTask(t)">编辑</n-button>
+                <n-button v-if="t.status === 'open' && taskStatus(t) !== 'closed'" size="small" @click="setTaskStatus(t, 'closed')">截止</n-button>
+                <n-button v-if="taskStatus(t) === 'closed'" size="small" type="warning" @click="openReopen(t)">重新开启</n-button>
+                <n-button v-if="taskStatus(t) === 'closed'" size="small" @click="setTaskStatus(t, 'archived')">归档</n-button>
+                <n-button v-if="t.status === 'draft'" size="small" type="primary" @click="setTaskStatus(t, 'open')">发布</n-button>
+                <n-popconfirm @positive-click="deleteTask(t)"><template #trigger><n-button size="small" type="error" quaternary>删除</n-button></template>确定删除任务及其全部成绩？</n-popconfirm>
+            </div>
+          </article>
 
           <!-- 成绩详情 -->
           <n-modal :show="!!viewTask" preset="card" :title="`成绩 — ${viewTask?.title || ''}`" style="max-width: 1000px" @update:show="v => !v && (viewTask = null)">
@@ -1095,7 +1163,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
             <p v-if="detailLoading">正在读取成绩…</p>
             <p v-else-if="detailError" role="alert">{{ detailError }}，请点击刷新成绩重试。</p>
             <n-empty v-else-if="!taskDetailRecs.length" description="还没有学生提交" />
-            <div v-else class="table-scroll"><n-table size="small" :single-line="false">
+            <div v-else class="table-scroll"><n-table size="small">
               <thead><tr><th>#</th><th>学号</th><th>姓名</th><th>班级</th><th>成绩</th><th>CPM</th><th>准确率</th><th>用时</th><th>错误</th><th>提交时间</th></tr></thead>
               <tbody>
                 <tr v-for="(r, i) in taskDetailRecs" :key="r.id">
@@ -1110,15 +1178,15 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
           </n-modal>
 
           <!-- 新建/编辑任务 -->
-          <n-modal v-model:show="showTask" preset="card" :title="taskForm?.id ? '编辑任务' : '发布新任务'" style="max-width: 620px">
+          <n-modal v-model:show="showTask" :closable="!savingTask" :mask-closable="false" :close-on-esc="!savingTask" preset="card" :title="taskForm?.id ? '编辑任务' : '发布新任务'" style="max-width: 620px">
             <n-space vertical v-if="taskForm">
               <n-input v-model:value="taskForm.title" placeholder="任务标题，如：第3周打字测验" />
               <n-input v-model:value="taskForm.note" placeholder="任务说明/备注（可选）" />
-              <n-space :wrap="false">
-                <n-select v-model:value="taskTextCat" clearable placeholder="按分类筛选" :options="catFilterOptions" style="width: 150px" />
+              <div class="task-picker">
+                <n-select v-model:value="taskTextCat" clearable placeholder="按分类筛选" :options="catFilterOptions" />
                 <n-select v-model:value="taskForm.text_id" filterable clearable placeholder="选择练习文稿（可输入标题搜索）"
-                  :options="taskTextOptions" style="min-width: 320px" />
-              </n-space>
+                  :options="taskTextOptions" />
+              </div>
               <n-space align="center">
                 <span>起止时间</span>
                 <n-date-picker v-model:value="taskForm.range" type="datetimerange" />
@@ -1152,7 +1220,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
                 </n-checkbox-group>
               </div>
               <div v-if="taskFormStudents.length">
-                <b>学生名单（{{ taskFormStudents.length - taskForm.excluded.length }} 人，点击可排除个别学生）：</b>
+                <b>学生名单（{{ taskFormStudents.filter(s => !taskForm.excluded.includes(s.id)).length }} 人，点击可排除个别学生）：</b>
                 <n-space style="margin-top: 6px" :size="4">
                   <n-tag v-for="s in taskFormStudents" :key="s.id" round size="small" style="cursor:pointer"
                     :type="taskForm.excluded.includes(s.id) ? 'default' : 'success'"
@@ -1165,7 +1233,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
                 <n-radio-button value="open">按起止时间开放</n-radio-button>
                 <n-radio-button value="draft">存为草稿</n-radio-button>
               </n-radio-group>
-              <n-button type="primary" block @click="saveTask">{{ taskForm?.id ? '保存修改' : '确认发布' }}</n-button>
+              <n-button type="primary" block :loading="savingTask" :disabled="loading" @click="saveTask">{{ taskForm?.id ? '保存修改' : taskForm.status === 'draft' ? '保存草稿' : '确认发布' }}</n-button>
             </n-space>
           </n-modal>
 
@@ -1201,7 +1269,13 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
                   <n-button size="small" @click="resetWordPairs">恢复默认</n-button>
                 </n-space>
                 <n-input v-model:value="wordPairs" type="textarea" :rows="14" placeholder="每行一个：单词,中文释义&#10;cat,猫&#10;speed,速度" />
-                <n-button type="primary" style="margin-top: 10px" @click="saveWordPairs">保存单词词库</n-button>
+                <div class="word-info">
+                  <strong>识别到 {{ wordStats.valid }} 个单词</strong>
+                  <n-tag v-if="wordStats.missing" type="warning" size="small">{{ wordStats.missing }} 个缺少释义</n-tag>
+                  <n-tag v-if="wordStats.invalid" type="error" size="small">{{ wordStats.invalid }} 行格式无效</n-tag>
+                  <n-tag v-if="wordStats.repeated" type="warning" size="small">{{ wordStats.repeated }} 个重复单词</n-tag>
+                  <n-button type="primary" @click="saveWordPairs">保存单词词库</n-button>
+                </div>
               </n-tab-pane>
               <n-tab-pane v-if="user.isSuper" name="zh" tab="🀄 中文词语词库">
                 <p style="opacity:.65;font-size:13px;margin-top:4px">供游戏的中文模式使用（太空射击 / 消消乐 / 打地鼠等），每行一个词语。保存后对全体学生生效。</p>
@@ -1217,44 +1291,31 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
           <template #tab><SiteIcon name="games" :size="17"/>游戏配置</template>
           <n-card size="small">
             <n-tabs type="segment" animated>
-              <n-tab-pane name="space" tab="🚀 太空射击关卡">
-                <p style="opacity:.65;font-size:13px;margin-top:4px">
-                  调整敌机的速度、生成频率与升关阈值，保存后下次学生开始游戏时生效。
-                </p>
-                <n-space vertical :size="12" style="max-width:420px">
-                  <n-space align="center" :size="12">
-                    <span style="width:130px;font-size:13px">初始速度</span>
-                    <n-input-number v-model:value="gameCfg.spaceType.baseSpeed" :min="0.1" :max="2" :step="0.05" :precision="2" style="width:140px" size="small" />
-                    <span style="font-size:12px;opacity:.55">越大越快</span>
-                  </n-space>
-                  <n-space align="center" :size="12">
-                    <span style="width:130px;font-size:13px">每关速度增量</span>
-                    <n-input-number v-model:value="gameCfg.spaceType.speedIncrement" :min="0" :max="1" :step="0.01" :precision="2" style="width:140px" size="small" />
-                    <span style="font-size:12px;opacity:.55">每升一关增加的速度</span>
-                  </n-space>
-                  <n-space align="center" :size="12">
-                    <span style="width:130px;font-size:13px">生成间隔（毫秒）</span>
-                    <n-input-number v-model:value="gameCfg.spaceType.spawnBase" :min="500" :max="5000" :step="100" style="width:140px" size="small" />
-                    <span style="font-size:12px;opacity:.55">越小越密集</span>
-                  </n-space>
-                  <n-space align="center" :size="12">
-                    <span style="width:130px;font-size:13px">升关所需积分</span>
-                    <n-input-number v-model:value="gameCfg.spaceType.levelScoreStep" :min="20" :max="500" :step="10" style="width:140px" size="small" />
-                  </n-space>
-                  <n-space align="center" :size="12">
-                    <span style="width:130px;font-size:13px">初始生命值</span>
-                    <n-input-number v-model:value="gameCfg.spaceType.maxLives" :min="1" :max="10" style="width:140px" size="small" />
-                  </n-space>
-                  <n-button type="primary" @click="saveGameConfig">保存太空射击配置</n-button>
+              <n-tab-pane name="space" tab="太空射击">
+                <div class="game-caption">
+                  <img src="/art/icons/space.webp" alt="" />
+                  <div><strong>太空射击关卡</strong><div>保存后，学生下一次开始游戏时生效。</div></div>
+                </div>
+                <div class="game-fields">
+                  <label v-for="f in gameFields" :key="f.key">
+                    <strong>{{ f.label }}</strong>
+                    <n-input-number v-model:value="gameCfg.spaceType[f.key]" :min="f.min" :max="f.max" :step="f.step" :precision="f.precision ?? 0" />
+                    <small>{{ f.hint }}</small>
+                  </label>
+                </div>
+                <n-space justify="end">
+                  <n-button @click="gameCfg.spaceType = { ...DEFAULT_GAME_CFG.spaceType }">填入默认参数</n-button>
+                  <n-button type="primary" @click="saveGameConfig">保存游戏配置</n-button>
                 </n-space>
               </n-tab-pane>
-              <n-tab-pane name="race" tab="🏃 赛跑竞速文稿">
-                <p style="opacity:.65;font-size:13px;margin-top:4px">
-                  指定赛跑游戏使用的练习文稿。选「随机」时由系统按语言随机抽取；选定某篇文稿后，所有玩家（包括多人房间）都将使用该文稿。
-                </p>
+              <n-tab-pane name="race" tab="赛跑竞速">
+                <div class="game-caption">
+                  <img src="/art/icons/race.webp" alt="" />
+                  <div><strong>赛跑竞速文稿</strong><div>默认按语言随机抽取。指定文稿后，所有玩家和多人房间都会使用该文稿。</div></div>
+                </div>
                 <n-space vertical :size="12" style="max-width:420px">
-                  <n-select v-model:value="gameCfg.racePinnedTextId" :options="raceTextOptions" placeholder="选择指定文稿（默认随机）" clearable />
-                  <n-button type="primary" @click="saveGameConfig">保存赛跑配置</n-button>
+                  <n-select v-model:value="gameCfg.racePinnedTextId" filterable :options="raceTextOptions" placeholder="选择指定文稿（默认随机）" clearable />
+                  <n-button type="primary" @click="saveGameConfig">保存游戏配置</n-button>
                 </n-space>
               </n-tab-pane>
             </n-tabs>
@@ -1264,11 +1325,12 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
         <!-- 成就配置 -->
         <n-tab-pane v-if="user.isSuper" name="ach">
           <template #tab><SiteIcon name="star" :size="17"/>成就配置</template>
-          <p style="opacity:.65;font-size:13px">可自定义成就名称、说明、图标与阈值（如 CPM 门槛、连续打卡天数）</p>
-          <div class="table-scroll"><n-table size="small" :single-line="false">
+          <AdminToolbar v-model="achievementSearch" placeholder="搜索成就名称或说明" :count="'共 ' + visibleAchievements.length + ' 项成就'" />
+          <n-empty v-if="!visibleAchievements.length" description="没有匹配的成就" />
+          <div class="table-scroll"><n-table size="small">
             <thead><tr><th style="width:60px">图标</th><th style="width:140px">名称</th><th>说明</th><th style="width:100px">阈值</th><th style="width:80px"></th></tr></thead>
             <tbody>
-              <tr v-for="a in achievements" :key="a.id">
+              <tr v-for="a in visibleAchievements" :key="a.id">
                 <td><n-input v-model:value="a.icon" size="small" /></td>
                 <td><n-input v-model:value="a.title" size="small" /></td>
                 <td><n-input v-model:value="a.description" size="small" /></td>
@@ -1282,40 +1344,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
         <!-- 教师账号（超管专属） -->
         <n-tab-pane v-if="user.isSuper" name="teachers">
           <template #tab><SiteIcon name="profile" :size="17"/>教师账号</template>
-          <n-grid :cols="3" :x-gap="14" :y-gap="14" item-responsive responsive="screen">
-            <n-gi span="3 m:1">
-              <n-card size="small" title="创建教师账号">
-                <n-space vertical>
-                  <n-input v-model:value="teacherForm.account" placeholder="登录账号" />
-                  <n-input v-model:value="teacherForm.name" placeholder="教师姓名" />
-                  <n-input v-model:value="teacherForm.password" type="password" show-password-on="click" placeholder="登录密码" />
-                  <n-button type="primary" @click="createTeacher">创建</n-button>
-                </n-space>
-              </n-card>
-            </n-gi>
-            <n-gi span="3 m:2">
-              <n-card size="small" title="教师账号列表">
-                <div class="table-scroll"><n-table size="small" :single-line="false">
-                  <thead><tr><th>账号</th><th>姓名（可改）</th><th>角色</th><th>管理班级</th><th>操作</th></tr></thead>
-                  <tbody>
-                    <tr v-for="t in teachers" :key="t.id">
-                      <td>{{ t.student_no }}</td>
-                      <td><n-input v-if="t.role === 'teacher'" v-model:value="t.name" size="small" @blur="renameTeacher(t)" /><span v-else>{{ t.name }}</span></td>
-                      <td><n-tag size="tiny" round :type="t.role === 'super' ? 'warning' : 'info'">{{ t.role === 'super' ? '超级管理员' : '教师' }}</n-tag></td>
-                      <td>{{ classes.filter(c => c.teacher_id === t.id).map(c => c.name).join('、') || '—' }}</td>
-                      <td>
-                        <n-space v-if="t.role === 'teacher'" size="small">
-                          <n-button size="tiny" @click="resetTeacherPwd(t)">重置密码</n-button>
-                          <n-popconfirm @positive-click="removeTeacher(t)"><template #trigger><n-button size="tiny" type="error" quaternary>删除</n-button></template>确定删除 {{ t.name }}？其名下班级不受影响。</n-popconfirm>
-                        </n-space>
-                        <span v-else style="opacity:.4">—</span>
-                      </td>
-                    </tr>
-                  </tbody>
-                </n-table></div>
-              </n-card>
-            </n-gi>
-          </n-grid>
+          <TeacherAccounts :classes="classes" :teachers="teachers" @reload="loadAll" @open-class="id => openClass(id, 'students')" />
         </n-tab-pane>
       </n-tabs>
     </n-spin>
@@ -1366,21 +1395,68 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
 </template>
 
 <style scoped>
-.classes { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,305px),1fr)); gap: 16px; }
-.classes .n-card { overflow:hidden; --class-color:var(--kp-primary); }
-.classes .n-card:nth-child(3n+2) { --class-color:#0ca58a; }
-.classes .n-card:nth-child(3n) { --class-color:#9b64ea; }
-.classes :deep(.n-card-header) { background:linear-gradient(100deg,color-mix(in srgb,var(--class-color) 12%,transparent),transparent); margin-bottom:14px; }
-.classes :deep(.n-card-header__main) { font-weight:750; }
-.numbers :deep(.n-statistic-value) { font-weight:700; }
-.numbers { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-.table-scroll { overflow-x: auto; max-width: 100%; border-radius: 9px; }
-.table-scroll .n-table { min-width: 630px; }
-.table-scroll th { white-space: nowrap; }
-.table-scroll td { overflow-wrap: anywhere; }
-.table-scroll tr:hover td { background: var(--kp-subtle); }
-.teaching :deep(.n-tabs-tab-pad) { max-width: 18px; }
-.teaching :deep(.n-tabs-tab__label) { font-size: 15px; }
+.classes { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr)); gap:16px; }
+.classes article,.task-row { --accent:var(--kp-primary); color:var(--kp-text); border:1px solid var(--kp-line); border-radius:15px; padding:18px; }
+.classes article { display:flex; flex-direction:column; background:linear-gradient(150deg,color-mix(in srgb,var(--accent) 7%,transparent),transparent 55%); }
+.classes article:nth-child(3n+2) { --accent:#0aa78f; }
+.classes article:nth-child(3n) { --accent:#9462e9; }
+.classes header,.classes footer,.attendance,.task-title,.schedule,.task-settings,.task-actions,.word-info,.subfilters { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.classes header { flex-wrap:nowrap; margin-bottom:auto; }
+.class-icon { width:42px; height:42px; flex:none; background:color-mix(in srgb,var(--accent) 12%,transparent); color:var(--accent); border-radius:13px; display:grid; place-items:center; }
+.classes h3 { font-size:17px; margin:0; overflow-wrap:anywhere; }
+.classes small,.metrics,.attendance,.completion,.schedule,.task-settings { color:var(--kp-muted); font-size:13px; font-weight:400; }
+.metrics { display:grid; grid-template-columns:1fr 1fr; padding:18px 0 14px; }
+.metrics strong { display:block; font-size:23px; line-height:1.45; color:var(--kp-text); font-variant-numeric:tabular-nums; }
+.metrics div + div { border-left:1px solid var(--kp-line); padding-left:18px; }
+.attendance,.classes footer { justify-content:space-between; }
+.track { height:6px; border-radius:8px; background:var(--kp-subtle); margin:7px 0 0; }
+.track i { display:block; height:100%; background:var(--accent); border-radius:inherit; }
+.classes footer { margin-top:18px; padding-top:14px; border-top:1px solid var(--kp-line); }
+.task-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(115px,14%) minmax(240px,33%); gap:24px; margin-bottom:12px; align-items:center; }
+.task-row.selected { border-color:var(--kp-primary); background:color-mix(in srgb,var(--kp-primary) 4%,transparent); }
+.task-main { display:flex; gap:12px; align-items:center; overflow-wrap:anywhere; }
+.task-main .n-checkbox { flex:none; }
+.task-title { font-size:16px; }
+.schedule { gap:5px; margin:5px 0; }
+.schedule svg { flex:none; }
+.task-settings { font-size:12px; }
+.completion .track { --accent:#13b899; margin:6px 0; }
+.completion b { color:var(--kp-text); }
+.task-actions { justify-content:flex-end; gap:8px; }
+.task-picker { display:grid; grid-template-columns:150px minmax(0,1fr); gap:10px; }
+.game-caption { display:flex; align-items:center; gap:12px; margin:10px 0 18px; color:var(--kp-muted); }
+.game-caption img { width:64px; height:64px; object-fit:contain; }
+.game-caption strong { font-size:18px; color:var(--kp-text); }
+.game-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr)); gap:12px; margin-bottom:20px; }
+.game-fields label { padding:16px; background:var(--kp-subtle); display:grid; gap:12px; border-radius:12px; }
+.game-fields small { color:var(--kp-muted); }
+.subfilters { margin:-5px 0 16px; }
+.subfilters .n-select { width:110px; }
+.word-info { margin-top:14px; }
+.word-info .n-button { margin-left:auto; }
+.table-scroll { overflow-x:auto; max-width:100%; border-radius:12px; }
+.table-scroll .n-table { min-width:660px; }
+.table-scroll.texts .n-table { min-width:960px; }
+.table-scroll .n-table th,.table-scroll .n-table td { padding:12px 10px; }
+.table-scroll .n-table th { white-space:nowrap; color:var(--kp-muted); font-weight:600; }
+.table-scroll td { overflow-wrap:anywhere; }
+.table-scroll tr:hover td { background:var(--kp-subtle); }
+.texts td:nth-child(2) { min-width:160px; font-weight:600; }
+.texts td:last-child { width:235px; }
+.teaching :deep(.n-tabs-tab-pad) { max-width:22px; }
+.teaching :deep(.n-tabs-tab__label) { font-size:15px; }
+@media(max-width:1050px) {
+  .task-row { grid-template-columns:minmax(0,1fr) 120px; gap:14px; }
+  .task-actions { grid-column:1/-1; justify-content:flex-start; }
+}
+@media(max-width:650px) {
+  .task-row,.task-picker { grid-template-columns:minmax(0,1fr); }
+  .task-row,.classes article { padding:13px; }
+  .completion { display:flex; align-items:center; gap:10px; }
+  .completion .track { flex:1; }
+  .subfilters .n-select { width:92px; }
+  .teaching :deep(.n-tabs-tab__label) { font-size:14px; }
+}
 
 .tf-field { display: flex; align-items: center; gap: 8px; }
 .tf-field > .n-input { flex: 1; }
