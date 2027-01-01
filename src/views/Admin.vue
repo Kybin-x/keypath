@@ -82,6 +82,17 @@ const taskClassMap = computed(() => {
   }
   return map
 })
+const activeTab = ref('overview')
+function openClass(id, tab) {
+  if (tab === 'students') {
+    stuSelected.value = new Set()
+    stuClassFilter.value = id
+  } else {
+    taskSelected.value = new Set()
+    taskClassFilter.value = id
+  }
+  activeTab.value = tab
+}
 const taskClassFilter = ref(null)
 const filteredTasks = computed(() => taskClassFilter.value
   ? tasks.value.filter(t => taskClassMap.value[t.id]?.has(taskClassFilter.value))
@@ -808,28 +819,35 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
 
 <template>
   <div>
-    <h2 style="margin-top:0">🛠️ 教学管理</h2>
+    <header class="kp-heading">
+      <h2>🛠️ 教学管理</h2>
+      <small v-if="!loading && !loadFailures.length">{{ classes.length }} 个班级　·　{{ students.length }} 名学生　·　{{ tasks.length }} 项任务</small>
+    </header>
     <n-space v-if="loadFailures.length" align="center" style="margin-bottom:12px" role="alert">
       <span>{{ loadFailures.join('、') }}加载失败，相关数据可能不完整。</span>
       <n-button size="small" :loading="loading" @click="loadAll">重新加载</n-button>
     </n-space>
-    <n-spin :show="loading">
-      <n-tabs type="line" size="large">
+    <n-spin :show="loading" class="kp-panel teaching">
+      <n-tabs v-model:value="activeTab" type="line" size="large">
         <!-- 班级总览 -->
         <n-tab-pane name="overview" tab="📊 班级总览">
           <n-empty v-if="!loading && !loadFailures.includes('班级') && !classes.length" description="还没有班级，先到「学生管理」导入学生" />
-          <n-grid v-else :cols="3" :x-gap="14" :y-gap="14" item-responsive responsive="screen">
-            <n-gi v-for="c in classStats" :key="c.id" span="3 m:1">
-              <n-card :title="c.name" size="small">
-                <n-space>
-                  <n-statistic label="人数" :value="c.count" />
-                  <n-statistic label="平均CPM" :value="c.avgCpm" />
-                  <n-statistic label="平均准确率" :value="c.avgAcc" />
-                  <n-statistic label="今日打卡" :value="`${c.checkedToday}/${c.count}`" />
+          <div v-else class="classes">
+            <n-card v-for="c in classStats" :key="c.id" :title="c.name" size="small">
+              <div class="numbers">
+                <n-statistic label="人数" :value="c.count" />
+                <n-statistic label="今日打卡" :value="`${c.checkedToday}/${c.count}`" />
+                <n-statistic label="平均 CPM" :value="c.avgCpm" />
+                <n-statistic label="平均准确率" :value="c.avgAcc === '—' ? '—' : c.avgAcc + '%'" />
+              </div>
+              <template #action>
+                <n-space justify="space-between">
+                  <n-button size="small" secondary @click="openClass(c.id,'students')">学生名单</n-button>
+                  <n-button size="small" type="primary" secondary @click="openClass(c.id,'tasks')">班级任务 →</n-button>
                 </n-space>
-              </n-card>
-            </n-gi>
-          </n-grid>
+              </template>
+            </n-card>
+          </div>
         </n-tab-pane>
 
         <!-- 学生管理 -->
@@ -890,7 +908,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
                 <n-button size="small" @click="stuSelected = new Set()">取消选择</n-button>
               </template>
             </n-space>
-            <n-table size="small" :single-line="false">
+            <div class="table-scroll"><n-table size="small" :single-line="false">
               <thead>
                 <tr>
                   <th style="width:36px">
@@ -915,7 +933,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
                   </td>
                 </tr>
               </tbody>
-            </n-table>
+            </n-table></div>
           </n-card>
 
           <!-- 学生打字曲线弹窗 -->
@@ -969,7 +987,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
               <span v-if="textBusy" role="status">正在保存…</span>
             </n-space>
           </n-card>
-          <n-table size="small" :single-line="false">
+          <div class="table-scroll"><n-table size="small" :single-line="false">
             <thead><tr><th style="width:36px"><n-checkbox :checked="allTextsSelected" :indeterminate="someTextsSelected"
               :disabled="textBusy || !selectableTexts.length" aria-label="全选当前筛选结果中的可编辑文稿" @update:checked="toggleAllTexts" /></th><th>标题</th><th>分类</th><th>语言</th><th>难度</th><th>来源</th><th>字数</th><th>可见范围</th><th>操作</th></tr></thead>
             <tbody>
@@ -994,7 +1012,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
                 </td>
               </tr>
             </tbody>
-          </n-table>
+          </n-table></div>
         </n-tab-pane>
 
         <!-- 任务管理 -->
@@ -1063,7 +1081,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
           </n-card>
 
           <!-- 成绩详情 -->
-          <n-modal :show="!!viewTask" preset="card" :title="`成绩 — ${viewTask?.title || ''}`" style="max-width: 760px" @update:show="v => !v && (viewTask = null)">
+          <n-modal :show="!!viewTask" preset="card" :title="`成绩 — ${viewTask?.title || ''}`" style="max-width: 1000px" @update:show="v => !v && (viewTask = null)">
             <n-space justify="end" style="margin-bottom: 10px">
               <n-button size="small" @click="refreshDetail" :loading="detailLoading">刷新成绩</n-button>
               <n-button size="small" @click="exportCsv" :disabled="detailLoading || !!detailError || !taskDetailRecs.length">📥 导出计分成绩</n-button>
@@ -1072,7 +1090,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
             <p v-if="detailLoading">正在读取成绩…</p>
             <p v-else-if="detailError" role="alert">{{ detailError }}，请点击刷新成绩重试。</p>
             <n-empty v-else-if="!taskDetailRecs.length" description="还没有学生提交" />
-            <n-table v-else size="small" :single-line="false">
+            <div v-else class="table-scroll"><n-table size="small" :single-line="false">
               <thead><tr><th>#</th><th>学号</th><th>姓名</th><th>班级</th><th>成绩</th><th>CPM</th><th>准确率</th><th>用时</th><th>错误</th><th>提交时间</th></tr></thead>
               <tbody>
                 <tr v-for="(r, i) in taskDetailRecs" :key="r.id">
@@ -1083,7 +1101,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
                   <td style="font-size:12px">{{ new Date(r.submitted_at).toLocaleString('zh-CN') }}</td>
                 </tr>
               </tbody>
-            </n-table>
+            </n-table></div>
           </n-modal>
 
           <!-- 新建/编辑任务 -->
@@ -1239,7 +1257,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
         <!-- 成就配置 -->
         <n-tab-pane v-if="user.isSuper" name="ach" tab="🏅 成就配置">
           <p style="opacity:.65;font-size:13px">可自定义成就名称、说明、图标与阈值（如 CPM 门槛、连续打卡天数）</p>
-          <n-table size="small" :single-line="false">
+          <div class="table-scroll"><n-table size="small" :single-line="false">
             <thead><tr><th style="width:60px">图标</th><th style="width:140px">名称</th><th>说明</th><th style="width:100px">阈值</th><th style="width:80px"></th></tr></thead>
             <tbody>
               <tr v-for="a in achievements" :key="a.id">
@@ -1250,7 +1268,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
                 <td><n-button size="tiny" type="primary" @click="saveAch(a)">保存</n-button></td>
               </tr>
             </tbody>
-          </n-table>
+          </n-table></div>
         </n-tab-pane>
 
         <!-- 教师账号（超管专属） -->
@@ -1268,7 +1286,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
             </n-gi>
             <n-gi span="3 m:2">
               <n-card size="small" title="教师账号列表">
-                <n-table size="small" :single-line="false">
+                <div class="table-scroll"><n-table size="small" :single-line="false">
                   <thead><tr><th>账号</th><th>姓名（可改）</th><th>角色</th><th>管理班级</th><th>操作</th></tr></thead>
                   <tbody>
                     <tr v-for="t in teachers" :key="t.id">
@@ -1285,7 +1303,7 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
                       </td>
                     </tr>
                   </tbody>
-                </n-table>
+                </n-table></div>
               </n-card>
             </n-gi>
           </n-grid>
@@ -1339,6 +1357,17 @@ const STATUS_TAG = { draft: ['草稿', 'default'], open: ['进行中', 'success'
 </template>
 
 <style scoped>
+.classes { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,305px),1fr)); gap: 16px; }
+.classes .n-card { overflow: hidden; border-top: 3px solid var(--kp-primary); }
+.numbers { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.table-scroll { overflow-x: auto; max-width: 100%; border-radius: 9px; }
+.table-scroll .n-table { min-width: 630px; }
+.table-scroll th { white-space: nowrap; }
+.table-scroll td { overflow-wrap: anywhere; }
+.table-scroll tr:hover td { background: var(--kp-subtle); }
+.teaching :deep(.n-tabs-tab-pad) { max-width: 18px; }
+.teaching :deep(.n-tabs-tab__label) { font-size: 15px; }
+
 .tf-field { display: flex; align-items: center; gap: 8px; }
 .tf-field > .n-input { flex: 1; }
 .tf-label { font-size: 13px; white-space: nowrap; opacity: .75; }

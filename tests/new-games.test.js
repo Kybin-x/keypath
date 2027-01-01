@@ -1,0 +1,100 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import { nextTick } from 'vue'
+import GlowGarden from '../src/views/games/GlowGarden.vue'
+import StarOrbit from '../src/views/games/StarOrbit.vue'
+import { reviewDrill, reviewKeys } from '../src/lib/review'
+import { useGameRound } from '../src/lib/gameRound'
+
+const save = vi.hoisted(() => vi.fn())
+vi.mock('../src/lib/gameWords', () => ({ getGameWords: async () => ({ en: ['cat'], zh: ['练习'] }) }))
+vi.mock('../src/lib/records', () => ({ saveLog: save }))
+vi.mock('../src/stores/user', () => ({ useUserStore: () => ({ isLogin: true }) }))
+vi.mock('../src/lib/sound', () => ({ playKey: vi.fn(), playFx: vi.fn(), getMuted: () => true }))
+vi.mock('vue-router', () => ({ useRouter: () => ({}) }))
+
+let wrapper
+beforeEach(() => {
+  vi.useFakeTimers()
+  save.mockReset().mockResolvedValue({ saved: true, unlocked: [] })
+})
+afterEach(() => {
+  wrapper?.unmount()
+  wrapper = null
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+})
+async function click(text) {
+  await wrapper.findAll('button').find(b => b.text().includes(text)).trigger('click')
+  await flushPromises()
+}
+it('花园完整拼词、连击、重开计时及保存', async () => {
+  wrapper = mount(GlowGarden)
+  await click('开始种花')
+  const input = wrapper.get('input')
+  await input.setValue('x')
+  await input.setValue('cat')
+  await input.setValue('cat')
+  await vi.advanceTimersByTimeAsync(60000)
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({
+    game: 'garden', result: expect.objectContaining({ score: 32, errors: 1, accuracy: 86, durationSec: 60 }),
+  }))
+  await click('再来一局')
+  expect(wrapper.text()).toContain('已开花 0 朵')
+  await vi.advanceTimersByTimeAsync(60000)
+  expect(save).toHaveBeenCalledTimes(1)
+})
+it('中文输入法只统计上屏文字，粘贴被拦截', async () => {
+  wrapper = mount(GlowGarden)
+  await wrapper.findAll('input[type=radio]')[1].setValue(true)
+  await click('开始种花')
+  const input = wrapper.get('.garden input')
+  expect(input.element.dispatchEvent(new Event('paste', { cancelable: true }))).toBe(false)
+  input.element.value = 'lian'
+  input.element.dispatchEvent(new InputEvent('input', { isComposing: true }))
+  input.element.value = '练习'
+  await input.trigger('compositionend')
+  await input.trigger('input')
+  expect(wrapper.text()).toContain('已开花 1 朵')
+  await vi.advanceTimersByTimeAsync(60000)
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ lang: 'zh', result: expect.objectContaining({ errors: 0, score: 20 }) }))
+})
+it('星图只在回忆阶段计分，三次失误后只提交一次', async () => {
+  wrapper = mount(StarOrbit)
+  vi.spyOn(Math, 'random').mockReturnValue(0)
+  await click('开始记忆')
+  const press = key => window.dispatchEvent(new KeyboardEvent('keydown', { key }))
+  press('s')
+  await vi.advanceTimersByTimeAsync(3000)
+  for (let i = 0; i < 3; i++) press('a')
+  await nextTick()
+  expect(wrapper.text()).toContain('得分 45')
+  for (let i = 0; i < 3; i++) {
+    await vi.advanceTimersByTimeAsync(4000)
+    press('s')
+  }
+  await flushPromises()
+  expect(save).toHaveBeenCalledTimes(1)
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ game: 'orbit', result: expect.objectContaining({ errors: 3, score: 45 }) }))
+  await click('再来一局')
+  expect(wrapper.text()).toContain('得分 0')
+})
+it('上一局迟到的保存确认不会覆盖新一局状态', async () => {
+  const r = useGameRound('garden')
+  let resolve
+  save.mockImplementationOnce(() => new Promise(done => { resolve = done }))
+  r.begin()
+  const first = r.finish('en', { accuracy: 90 })
+  r.begin()
+  save.mockResolvedValueOnce({ saved: false, unlocked: [] })
+  await r.finish('en', { accuracy: 85 })
+  resolve({ saved: true, unlocked: [] })
+  await first
+  expect(r.status.value).toContain('未能保存')
+})
+it('复练按错误次数选择前五个可见字符并保留中文标点', () => {
+  const keys = reviewKeys({ ' ': 8, '错': 7, '字': 3, '，': 6, 'a': 4, '3': 5, 'x': 2, 'abc': 9 })
+  expect(keys).toEqual(['错','，','3','a','字'])
+  expect(reviewDrill(keys).gen()).toMatch(/^错错错错 ，，，， 3333 aaaa 字字字字/)
+  expect(reviewDrill(['学','习']).gen()).not.toContain(' ')
+})

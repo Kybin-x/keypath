@@ -64,20 +64,20 @@ const closed = computed(() => tasks.value.filter(t => taskState(t, now.value) ==
 
 <template>
   <div>
-    <h2 style="margin-top:0">📋 我的任务</h2>
-    <n-spin :show="loading">
-      <n-empty v-if="!loading && !tasks.length" description="暂时没有任务，去自由练习吧！" style="margin-top: 60px" />
+    <header class="kp-heading"><h2>📋 我的任务</h2><n-button secondary @click="router.push('/practice')">自由练习 →</n-button></header>
+    <n-spin :show="loading" class="kp-panel">
+      <n-empty v-if="!loading && !tasks.length" description="暂时没有任务，去自由练习吧！" style="margin-block: 60px" />
       <n-tabs v-else type="line" size="large">
-        <n-tab-pane name="pending" :tab="`🔴 待完成 (${pending.length})`">
+        <n-tab-pane name="pending" :tab="`待完成 (${pending.length})`">
           <TaskList :list="pending" :best-for="bestFor" :recs-for="recsFor" :remain="remain" active />
         </n-tab-pane>
-        <n-tab-pane name="doing" :tab="`🟡 可再练 (${doing.length})`">
+        <n-tab-pane name="doing" :tab="`已完成 (${doing.length})`">
           <TaskList :list="doing" :best-for="bestFor" :recs-for="recsFor" :remain="remain" active />
         </n-tab-pane>
         <n-tab-pane name="upcoming" :tab="`未开始 (${upcoming.length})`">
           <TaskList :list="upcoming" :best-for="bestFor" :recs-for="recsFor" :remain="remain" />
         </n-tab-pane>
-        <n-tab-pane name="closed" :tab="`⚪ 已结束 (${closed.length})`">
+        <n-tab-pane name="closed" :tab="`已结束 (${closed.length})`">
           <TaskList :list="closed" :best-for="bestFor" :recs-for="recsFor" :remain="remain" />
         </n-tab-pane>
       </n-tabs>
@@ -100,14 +100,14 @@ const TaskList = defineComponent({
       : props.list.map(t => {
         const best = props.bestFor(t.id)
         const n = props.recsFor(t.id).length
-        return h(Card, { key: t.id, size: 'small', style: 'margin-bottom: 12px' }, () =>
+        return h(Card, { key: t.id, size: 'small', style: 'margin-bottom: 12px; overflow-wrap:anywhere; background:var(--kp-subtle)' }, () =>
           h('div', { style: 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px' }, [
             h('div', [
               h('div', { style: 'font-weight:700;font-size:16px' }, [
                 t.title + ' ',
                 h(Tag, { size: 'tiny', round: true }, () => `${Math.round(t.duration_sec / 60)} 分钟 · 满分 ${t.target_cpm} CPM`),
               ]),
-              h('div', { style: 'font-size:12px;opacity:.6;margin-top:4px' },
+              h('div', { style: 'font-size:13px;opacity:.75;margin-top:7px' },
                 `文稿：${t.texts?.title || '—'} ｜ ${props.remain(t)} ｜ 已提交 ${n} 次` + (t.note ? ` ｜ ${t.note}` : '')),
               best ? h('div', { style: 'font-size:13px;margin-top:4px' },
                 `任务成绩：${gradeLabel(best)} · ${Math.round(best.cpm)} CPM · ${best.accuracy}%`) : null,

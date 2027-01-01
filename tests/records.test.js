@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useUserStore } from '../src/stores/user'
-import { saveTaskRecord } from '../src/lib/records'
+import { saveTaskRecord, saveLog } from '../src/lib/records'
 
 const { from, dbAvailable } = vi.hoisted(() => ({ from: vi.fn(), dbAvailable: vi.fn() }))
 vi.mock('../src/lib/supabase', () => ({ supabase: { from }, dbAvailable }))
@@ -47,5 +47,11 @@ it('暂停到截止保存未完成记录，不触发成就', async () => {
   const saved = await saveTaskRecord('task', { ...result, endedPaused: true, correctChars: 30 }, 'zh', options)
   expect(insert.insert).toHaveBeenCalledWith(expect.objectContaining({ correct_chars: 30, ended_paused: true }))
   expect(saved).toMatchObject({ saved: true, record: { completed: false }, unlocked: [] })
+  expect(from).toHaveBeenCalledTimes(1)
+})
+it('游戏写入被拒绝时不显示保存成功也不打卡', async () => {
+  dbAvailable.mockResolvedValue(true)
+  from.mockReturnValue({ insert: vi.fn().mockResolvedValue({ error: { message: '写入失败' } }) })
+  expect(await saveLog({ kind: 'game', game: 'garden', result: { ...result, activeSec: 60 } })).toEqual({ saved: false, unlocked: [] })
   expect(from).toHaveBeenCalledTimes(1)
 })

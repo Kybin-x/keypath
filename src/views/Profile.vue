@@ -1,7 +1,8 @@
 <script setup>
+import { reviewKeys } from '../lib/review'
 import { gradeLabel } from '../lib/taskGrade'
 // 个人中心：数据中心 + 键位分析 + 成就 + 打卡 + 个性化设置
-import { ref, computed, onMounted, watch, nextTick } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import {
   NCard, NTabs, NTabPane, NAvatar, NButton, NSpace, NTag, NEmpty, NSpin, NInput, NSlider,
   NRadioGroup, NRadioButton, NColorPicker, NSelect, NForm, NFormItem, useMessage, NGrid, NGi, NStatistic,
@@ -72,11 +73,14 @@ const trendData = computed(() => {
 
 function renderTrend() {
   if (!trendEl.value || !trendData.value.length) return
-  trendChart = trendChart || echarts.init(trendEl.value)
+  if (trendChart?.getDom() !== trendEl.value) {
+    trendChart?.dispose()
+    trendChart = echarts.init(trendEl.value)
+  }
   trendChart.setOption({
     tooltip: { trigger: 'axis' },
     legend: { data: ['CPM', '准确率'] },
-    grid: { left: 50, right: 50, top: 40, bottom: 30 },
+    grid: { left: 38, right: 38, top: 60, bottom: 30 },
     xAxis: { type: 'category', data: trendData.value.map(r => new Date(r.d).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })) },
     yAxis: [
       { type: 'value', name: 'CPM' },
@@ -89,6 +93,14 @@ function renderTrend() {
   })
 }
 watch(trendData, () => nextTick(renderTrend))
+const resizeTrend = new ResizeObserver(() => {
+  if (trendEl.value?.clientWidth) trendChart?.resize()
+})
+watch(trendEl, el => {
+  resizeTrend.disconnect()
+  if (el) resizeTrend.observe(el)
+})
+onBeforeUnmount(() => { resizeTrend.disconnect(); trendChart?.dispose() })
 
 const bestStats = computed(() => {
   const practice = logs.value.filter(l => l.kind === 'practice' && matchLang(l))
@@ -110,9 +122,7 @@ const errorKeyAgg = computed(() => {
   }
   return agg
 })
-const weakKeys = computed(() => Object.entries(errorKeyAgg.value)
-  .filter(([k]) => /^[a-z0-9;,./'[\]\\=-]$/.test(k))
-  .sort((a, b) => b[1] - a[1]).slice(0, 5))
+const weakKeys = computed(() => reviewKeys(errorKeyAgg.value).map(k => [k, errorKeyAgg.value[k]]))
 
 // ---- 打卡日历（按月罗列，点亮打卡日） ----
 function ymd(d) {
@@ -273,7 +283,7 @@ function fmtSec(s) { return s >= 3600 ? `${(s / 3600).toFixed(1)}h` : `${Math.ro
       </div>
     </n-space>
 
-    <n-spin :show="loading">
+    <n-spin :show="loading" class="kp-panel">
       <!-- display-directive=show: 切换标签保留 DOM，避免 ECharts 实例随节点销毁导致图表消失 -->
       <n-tabs type="line" size="large" :pane-style="{ paddingTop: '14px' }">
         <!-- 数据中心 -->
@@ -317,7 +327,7 @@ function fmtSec(s) { return s >= 3600 ? `${(s / 3600).toFixed(1)}h` : `${Math.ro
               <div style="margin-top: 16px" v-if="weakKeys.length">
                 <b>薄弱键位专项推荐：</b>
                 <n-tag v-for="[k, n] in weakKeys" :key="k" round type="error" style="margin: 0 4px">{{ k.toUpperCase() }} ×{{ n }}</n-tag>
-                <p style="opacity:.65;font-size:13px">建议到「打字练习 → 键位练习」加强以上键位的专项训练。</p>
+                <p><n-button type="primary" @click="$router.push({ path: '/practice', query: { drill: 'review' }, state: { reviewUser: user.user.id, reviewCounts: Object.fromEntries(weakKeys) } })">开始 1 分钟复练</n-button></p>
               </div>
             </template>
           </n-card>
@@ -514,10 +524,14 @@ function fmtSec(s) { return s >= 3600 ? `${(s / 3600).toFixed(1)}h` : `${Math.ro
 </template>
 
 <style scoped>
-.rec-row { display: flex; gap: 18px; padding: 8px 4px; border-bottom: 1px solid rgba(127,127,127,.1); font-size: 14px; }
-.rec-title { font-weight: 600; flex: 1; }
+.rec-row { display: grid; grid-template-columns: minmax(0,1fr) 86px 95px 76px 168px; gap: 10px; font-variant-numeric: tabular-nums; padding: 8px 4px; border-bottom: 1px solid rgba(127,127,127,.1); font-size: 14px; }
+.rec-title { font-weight: 600; overflow-wrap: anywhere; }
+@media (max-width: 950px) {
+  .rec-row { grid-template-columns: repeat(3,auto); font-size: 12px; }
+  .rec-title,.rec-date { grid-column: 1 / -1; }
+}
 .rec-date { opacity: .5; font-size: 12px; }
-.ach-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.ach-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%,220px), 1fr)); gap: 10px; }
 .ach-card.locked { opacity: .45; filter: grayscale(1); }
 .ach-row { display: flex; align-items: center; gap: 12px; }
 .ach-icon { font-size: 30px; }
@@ -527,7 +541,7 @@ function fmtSec(s) { return s >= 3600 ? `${(s / 3600).toFixed(1)}h` : `${Math.ro
 .ct-item { display: flex; align-items: center; gap: 8px; }
 .ct-item :deep(.n-color-picker) { width: 110px; }
 .ct-label { white-space: nowrap; font-size: 13px; }
-.month-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
+.month-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%,250px), 1fr)); gap: 14px; }
 .month-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
 .weekday-row { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center;
   font-size: 11px; opacity: .5; margin-bottom: 4px; }

@@ -1,0 +1,43 @@
+:root {
+  --kp-surface: #fff;
+  --kp-text: #23283c;
+  --kp-line: rgba(111,119,155,.17);
+  --kp-subtle: rgba(120,129,165,.07);
+  --kp-shadow: 0 4px 20px rgba(37,41,89,.04);
+}
+:root[data-theme=dark] { --kp-surface: #232331; --kp-text: #f3f3fa; }
+.kp-page { max-width: 1320px; margin-inline: auto; color: var(--kp-text); }
+.kp-page.unbounded { max-width: none; }
+.kp-page h2 { line-height: 1.45; overflow-wrap: anywhere; }
+.kp-heading { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 16px; }
+.kp-heading h2 { margin: 0; font-size: 22px; }
+.kp-heading small { opacity: .7; font-size: 13px; }
+.kp-panel { padding: 10px 22px 22px; background: var(--kp-surface); border-radius: 16px; border: 1px solid var(--kp-line); box-shadow: var(--kp-shadow); }
+.kp-panel .n-tab-pane { min-width: 0; }
+.kp-panel .n-tabs-tab-pad { max-width: 26px; }
+.kp-panel .n-empty { margin-block: 36px; }
+.kp-page .n-card { border-radius: 14px; box-shadow: var(--kp-shadow); }
+.kp-page .n-statistic-value { font-variant-numeric: tabular-nums; }
+.kp-page a { text-decoration: none; }
+.kp-page .n-card-header__main { overflow-wrap: anywhere; }
+.kp-page .n-radio-group { max-width: 100%; flex-wrap: wrap; row-gap: 5px; }
+.kp-page :focus-visible { outline-offset: 3px; }
+.kp-page .n-space > * { max-width: 100%; }
+.kp-panel .n-tabs-nav { margin-bottom: 6px; }
+.kp-page .n-card__content { min-width: 0; }
+@media (max-width: 720px) {
+  .kp-panel { padding: 6px 12px 14px; }
+  .kp-panel .n-tabs-tab-pad { max-width: 14px; }
+  .kp-panel .n-tabs-tab__label { font-size: 14px; }
+  .kp-heading h2 { font-size: 19px; }
+  .kp-page .n-card > .n-card__content { padding-inline: 12px; }
+  .kp-page .n-card > .n-card-header { padding-inline: 12px; }
+  .kp-page .n-statistic .n-statistic-value { font-size: 19px; }
+  .kp-page .n-radio-group { display: flex; height: auto; }
+  .kp-panel .n-tabs-tab-pad { max-width: 10px; }
+  .kp-panel .n-tabs-tab__label { font-size: 13px; }
+  .kp-panel .n-radio-group .n-radio-button { padding-inline: 7px; }
+  .kp-panel .n-card .n-card__content { padding-inline: 12px; }
+  .kp-page .n-radio-button { padding-inline: 9px; }
+  .n-modal.n-card { width: calc(100% - 16px); }
+}

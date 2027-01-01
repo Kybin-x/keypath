@@ -32,7 +32,7 @@ function toggleMute() {
       </n-space>
     </n-space>
 
-    <n-card v-if="state === 'ready'" style="text-align:center; padding: 30px 0">
+    <n-card v-if="state === 'ready'" class="setup">
       <slot name="setup" />
     </n-card>
 
@@ -56,11 +56,20 @@ function toggleMute() {
 </template>
 
 <style scoped>
+.shell { margin-inline: auto; max-width: 1160px; }
+.setup { text-align: center; padding: clamp(12px, 4vh, 46px) 0; max-width: 820px; margin: 4vh auto 0; border-top: 4px solid var(--kp-primary); }
+.setup :deep(p) { opacity: .78; line-height: 1.9; }
+.shell h2 { font-size: 21px; }
+.setup :deep(.n-radio-group) { justify-content: center; }
+.setup :deep(.n-select) { max-width: 100%; }
+.shell .overlay { padding: 10px; overflow: auto; }
+.shell .over-card { margin: auto; max-width: 100%; padding: clamp(14px, 3vw, 36px); }
+
 .score { font-size: 18px; font-weight: 800; color: var(--kp-primary); }
 .extra { opacity: .75; font-weight: 600; }
 .overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   background: rgba(0,0,0,.55); border-radius: 12px; z-index: 5; }
-.over-card { background: var(--kp-card-bg, #fff); color: #1f2937; border-radius: 16px; padding: 28px 44px; text-align: center; }
+.over-card { background: var(--kp-surface); color: var(--kp-text); border-radius: 16px; padding: 28px 44px; text-align: center; }
 .over-title { font-size: 20px; font-weight: 700; }
 .over-score { font-size: 42px; font-weight: 800; color: var(--kp-primary); margin: 8px 0; }
 </style>

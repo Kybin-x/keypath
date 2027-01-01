@@ -1,9 +1,11 @@
 <script setup>
 // 排行榜：全体 / 班级 / 游戏 / 进步之星
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { NCard, NTabs, NTabPane, NRadioGroup, NRadioButton, NSpace, NAvatar, NTag, NEmpty, NSpin, NSelect } from 'naive-ui'
 import { supabase, dbAvailable } from '../lib/supabase'
 import { useUserStore } from '../stores/user'
+import { games } from '../data/games'
+import { useRoute } from 'vue-router'
 import { avatarUrl } from '../lib/avatar'
 
 const user = useUserStore()
@@ -22,12 +24,10 @@ const matchLang = r => langFilter2.value === 'all' || r.lang === langFilter2.val
 const gameFilter = ref('space')
 const classFilter = ref(null)
 
-const GAMES = [
-  { label: '🚀 太空射击', value: 'space' }, { label: '🌊 文字消消乐', value: 'crush' },
-  { label: '🏃 赛跑竞速', value: 'race' }, { label: '💣 拆弹游戏', value: 'bomb' },
-  { label: '🐍 文字冒险', value: 'quest' }, { label: '🎯 打地鼠', value: 'mole' },
-]
+const GAMES = games.map(g => ({ label: g.icon + ' ' + g.name, value: g.id }))
+const board = ref(useRoute().query.board === 'game' ? 'game' : 'global')
 
+watch(board, v => { if (v === 'progress' && period.value === 'all') period.value = 'week' })
 onMounted(async () => {
   dbOk.value = await dbAvailable()
   if (!dbOk.value) { loading.value = false; return }
@@ -122,41 +122,47 @@ const medal = i => ['🥇', '🥈', '🥉'][i] || `${i + 1}`
 
 <template>
   <div>
-    <h2 style="margin-top:0">🏆 排行榜</h2>
-    <n-card v-if="!dbOk">⚠️ 数据库未初始化，暂无排行数据。</n-card>
-    <n-spin v-else :show="loading">
-      <n-space style="margin-bottom: 14px" align="center">
+    <header class="kp-heading">
+      <h2>🏆 排行榜</h2>
+      <small>{{ board === 'game' ? '按可见记录中的个人最高分排列' : board === 'progress' ? '比较相邻两个周期的平均速度' : '统计自由练习和已完成的任务' }}</small>
+    </header>
+    <n-card v-if="!dbOk">⚠️ 暂时无法加载排行榜，请稍后刷新。</n-card>
+    <n-spin v-else :show="loading" class="kp-panel ranking">
+      <n-space style="padding: 10px 0" align="center">
         <n-radio-group v-model:value="period" size="small">
           <n-radio-button value="week">周榜</n-radio-button>
           <n-radio-button value="month">月榜</n-radio-button>
-          <n-radio-button value="all">总榜</n-radio-button>
+          <n-radio-button v-if="board !== 'progress'" value="all">总榜</n-radio-button>
         </n-radio-group>
-        <n-radio-group v-model:value="metric" size="small">
+        <n-radio-group v-if="board === 'global' || board === 'class'" v-model:value="metric" size="small">
           <n-radio-button value="cpm">按速度</n-radio-button>
           <n-radio-button value="accuracy">按准确率</n-radio-button>
           <n-radio-button value="composite">综合评分</n-radio-button>
         </n-radio-group>
-        <n-radio-group v-model:value="langFilter2" size="small">
+        <n-radio-group v-if="board !== 'game'" v-model:value="langFilter2" size="small">
           <n-radio-button value="all">全部语言</n-radio-button>
-          <n-radio-button value="zh">中文（CPM）</n-radio-button>
-          <n-radio-button value="en">英文（WPM）</n-radio-button>
+          <n-radio-button value="zh">中文 CPM</n-radio-button>
+          <n-radio-button value="en">英文 WPM</n-radio-button>
         </n-radio-group>
       </n-space>
 
-      <n-tabs type="line" size="large">
-        <n-tab-pane name="global" tab="🌍 全体排行">
+      <n-tabs v-model:value="board" type="line" size="large">
+        <n-tab-pane name="global">
+          <template #tab><span class="long">🌍 可见排行</span><span class="brief">综合</span></template>
           <BoardTable :rows="globalBoard" :metric="metric" :unit="langFilter2 === 'en' ? 'WPM' : 'CPM'" :class-map="classMap" :me="user.user?.id" :medal="medal" />
         </n-tab-pane>
-        <n-tab-pane name="class" tab="🏫 班级排行">
+        <n-tab-pane name="class">
+          <template #tab><span class="long">🏫 班级排行</span><span class="brief">班级</span></template>
           <n-select v-model:value="classFilter" :options="classes.map(c => ({ label: c.name, value: c.id }))"
             style="width: 200px; margin-bottom: 12px" placeholder="选择班级" />
           <BoardTable :rows="classBoard" :metric="metric" :unit="langFilter2 === 'en' ? 'WPM' : 'CPM'" :class-map="classMap" :me="user.user?.id" :medal="medal" />
         </n-tab-pane>
-        <n-tab-pane name="game" tab="🎮 游戏排行">
+        <n-tab-pane name="game">
+          <template #tab><span class="long">🎮 游戏排行</span><span class="brief">游戏</span></template>
           <n-select v-model:value="gameFilter" :options="GAMES" style="width: 200px; margin-bottom: 12px" />
           <n-empty v-if="!gameBoard.length" description="该游戏暂无记录" />
           <div v-else>
-            <div v-for="(r, i) in gameBoard" :key="r.user.id" class="row" :class="{ me: r.user.id === me }">
+            <div v-for="(r, i) in gameBoard" :key="r.user.id" class="row" :class="{ me: r.user.id === user.user?.id }">
               <span class="rank">{{ medal(i) }}</span>
               <n-avatar round size="small" :src="avatarUrl(r.user.avatar, r.user.name)" />
               <span class="name">{{ r.user.name }}</span>
@@ -165,10 +171,11 @@ const medal = i => ['🥇', '🥈', '🥉'][i] || `${i + 1}`
             </div>
           </div>
         </n-tab-pane>
-        <n-tab-pane name="progress" tab="🌟 进步之星">
+        <n-tab-pane name="progress">
+          <template #tab><span class="long">🌟 进步之星</span><span class="brief">进步</span></template>
           <n-empty v-if="!progressBoard.length" :description="`需要本${period === 'month' ? '月' : '周'}与上${period === 'month' ? '月' : '周'}都有练习记录才能上榜`" />
           <div v-else>
-            <div v-for="(r, i) in progressBoard" :key="r.user.id" class="row">
+            <div v-for="(r, i) in progressBoard" :key="r.user.id" class="row" :class="{ me: r.user.id === user.user?.id }">
               <span class="rank">{{ medal(i) }}</span>
               <n-avatar round size="small" :src="avatarUrl(r.user.avatar, r.user.name)" />
               <span class="name">{{ r.user.name }}</span>
@@ -209,13 +216,24 @@ export default { components: { BoardTable } }
 </script>
 
 <style>
-.row { display: flex; align-items: center; gap: 12px; padding: 9px 14px; border-radius: 10px; margin-bottom: 4px; }
-.row:nth-child(odd) { background: rgba(127,127,127,.06); }
-.row.me { outline: 2px solid var(--kp-primary); }
-.row .rank { width: 34px; font-weight: 800; font-size: 16px; text-align: center; }
-.row .name { font-weight: 600; min-width: 90px; }
-.row .cls { font-size: 12px; opacity: .55; min-width: 70px; }
-.row .val { font-weight: 800; color: var(--kp-primary); margin-left: auto; font-variant-numeric: tabular-nums; }
-.row .val.up { color: #10b981; }
-.row .sub { font-size: 12px; opacity: .55; }
+.ranking .brief { display: none; }
+@media(max-width: 620px) { .ranking .long { display: none; } .ranking .brief { display: inline; } }
+.ranking .row { display: flex; align-items: center; gap: 12px; padding: 9px 14px; border-radius: 10px; margin-bottom: 4px; }
+.ranking .row:nth-child(odd) { background: rgba(127,127,127,.06); }
+.ranking .row.me { outline: 2px solid var(--kp-primary); }
+.ranking .row .rank { width: 34px; font-weight: 800; font-size: 16px; text-align: center; }
+.ranking .row .name { font-weight: 600; min-width: 90px; }
+.ranking .row .cls { font-size: 12px; opacity: .55; min-width: 70px; }
+.ranking .row .val { font-weight: 800; color: var(--kp-primary); margin-left: auto; font-variant-numeric: tabular-nums; }
+.ranking .row .val.up { color: #10b981; }
+.ranking .row .sub { font-size: 12px; opacity: .55; }
+.ranking .row { min-height: 54px; border-bottom: 1px solid var(--kp-line); }
+.ranking .row .name { overflow-wrap: anywhere; }
+.ranking .row .val { white-space: nowrap; }
+@media (max-width: 780px) {
+  .ranking .row { gap: 6px; padding: 8px 4px; flex-wrap: wrap; }
+  .ranking .row .name { min-width: 0; }
+  .ranking .row .rank { width: 24px; }
+  .ranking .row .cls, .ranking .row .sub { min-width: 0; font-size: 11px; }
+}
 </style>

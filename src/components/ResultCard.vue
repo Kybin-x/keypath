@@ -51,9 +51,11 @@ const items = computed(() => [
       <n-button type="warning" size="small" @click="$emit('resubmit')">重试提交</n-button>
     </div>
     <div v-else-if="saveStatus === 'saved'" class="guest-tip">{{ record?.completed === false ? '未完成记录已保存' : '✅ 成绩已保存' }}</div>
+    <div v-else-if="saveStatus === 'failed'" class="guest-tip" role="alert">未能保存练习成绩，请检查网络和登录状态。</div>
     <div v-else-if="!saved" class="guest-tip">💡 访客模式成绩不会保存，使用学号登录即可记录成绩、解锁成就！</div>
     <n-space justify="center" style="margin-top: 16px">
-      <n-button v-if="retryAllowed" type="primary" size="large" :disabled="!!saveStatus && saveStatus !== 'saved'" @click="$emit('retry')">再来一次</n-button>
+      <slot />
+      <n-button v-if="retryAllowed" type="primary" size="large" :disabled="['saving','error'].includes(saveStatus)" @click="$emit('retry')">再来一次</n-button>
       <n-button size="large" :disabled="saveStatus === 'saving'" @click="$emit('close')">返回</n-button>
     </n-space>
   </n-card>
@@ -71,4 +73,8 @@ const items = computed(() => [
 .diff.down { color: #ef4444; }
 .achievements { margin-top: 16px; display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
 .guest-tip { margin-top: 14px; font-size: 13px; opacity: .75; }
+@media (max-width: 620px) {
+  .grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+  .cell .v { font-size: 19px; overflow-wrap: anywhere; }
+}
 </style>

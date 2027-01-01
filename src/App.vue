@@ -14,6 +14,8 @@ const settings = useSettingsStore()
 const route = useRoute()
 const router = useRouter()
 const collapsed = ref(window.innerWidth < 900)
+const content = ref(null)
+watch(() => route.path, () => content.value?.scrollTo({ top: 0, left: 0 }), { flush: 'post' })
 
 // label 渲染为 RouterLink：无论菜单选中态如何，点击始终可靠跳转
 const mi = (path, icon, text) => ({
@@ -67,6 +69,7 @@ const blurStyle = computed(() => settings.bgMode === 'image' && settings.bgBlur 
   ? { backdropFilter: `blur(${settings.bgBlur}px)` } : {})
 
 watch(() => settings.themeDef, t => {
+  document.documentElement.dataset.theme = t.dark ? 'dark' : 'light'
   document.documentElement.style.setProperty('--kp-primary', t.primary)
   document.documentElement.style.setProperty('--kp-secondary', t.secondary)
 }, { immediate: true })
@@ -108,9 +111,11 @@ watch(() => user.user?.id, id => { if (id) settings.loadRemote(id) }, { immediat
                   <n-menu :value="'/' + route.path.split('/')[1]" :options="menuOptions" :collapsed="collapsed"
                     :collapsed-width="56" @update:value="k => route.path !== k && router.push(k)" />
                 </n-layout-sider>
-                <n-layout-content :native-scrollbar="false"
-                  :content-style="{ padding: '20px', minHeight: '100%', ...contentGlass }" style="background: transparent">
-                  <router-view />
+                <n-layout-content ref="content" :native-scrollbar="false"
+                  :content-style="{ padding: 'clamp(10px, 2vw, 24px)', minHeight: '100%', ...contentGlass }" style="background: transparent">
+                  <div class="kp-page" :class="{ unbounded: route.path.startsWith('/admin/live') || route.path.endsWith('/run') || route.path === '/practice' }">
+                    <router-view />
+                  </div>
                 </n-layout-content>
               </n-layout>
             </n-layout>
@@ -137,4 +142,11 @@ watch(() => user.user?.id, id => { if (id) settings.loadRemote(id) }, { immediat
   border-radius: 20px; background: rgba(127,127,127,.1); }
 .uname { font-weight: 600; font-size: 14px; }
 .uclass { font-size: 12px; opacity: .6; }
+.user-chip { max-width: 42vw; }
+.uname, .uclass { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+:deep(.n-menu-item-content) { border-radius: 10px; }
+@media (max-width: 680px) {
+  .uclass, .logo-text small { display: none; }
+  .header { padding: 0 12px; }
+}
 </style>

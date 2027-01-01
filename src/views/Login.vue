@@ -87,7 +87,7 @@ async function finishGuide() {
       <div class="brand">
         <div class="brand-icon">⌨️</div>
         <h1>键途 KeyPath</h1>
-        <p>打字的成长之路</p>
+        <p>登录后继续练习，查看任务与成绩</p>
       </div>
       <n-tabs v-model:value="tab" justify-content="space-evenly" size="large">
         <n-tab-pane name="student" tab="学生登录">
@@ -122,7 +122,7 @@ async function finishGuide() {
         </n-tab-pane>
       </n-tabs>
       <div class="guest-link">
-        <a @click="router.push('/practice')">先逛逛 → 以访客身份体验基础练习</a>
+        <router-link to="/practice">访客练习 →</router-link>
       </div>
     </n-card>
 
@@ -146,10 +146,10 @@ async function finishGuide() {
 
 <style scoped>
 .login-wrap { display: flex; justify-content: center; align-items: center; min-height: 75vh; }
-.login-card { max-width: 420px; width: 100%; box-shadow: 0 12px 40px rgba(79,70,229,.15); }
+.login-card { max-width: 440px; padding: 8px; border-top: 4px solid var(--kp-primary); width: 100%; box-shadow: 0 12px 40px rgba(79,70,229,.15); }
 .brand { text-align: center; margin-bottom: 8px; }
-.brand-icon { font-size: 48px; }
-.brand h1 { margin: 8px 0 4px; background: linear-gradient(90deg, var(--kp-primary), var(--kp-secondary));
+.brand-icon { font-size: 32px; background: var(--kp-subtle); width: 58px; line-height: 58px; margin: auto; border-radius: 18px; }
+.brand h1 { font-size: 24px; margin: 8px 0 4px; background: linear-gradient(90deg, var(--kp-primary), var(--kp-secondary));
   -webkit-background-clip: text; background-clip: text; color: transparent; }
 .brand p { margin: 0 0 8px; opacity: .6; }
 .guest-link { text-align: center; margin-top: 16px; }

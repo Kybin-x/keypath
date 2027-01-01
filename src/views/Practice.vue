@@ -1,13 +1,15 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import {
-  NCard, NTabs, NTabPane, NButton, NTag, NSelect, NInput, NInputNumber, NModal, NSpace, NUpload,
+  NCard, NTabs, NTabPane, NButton, NTag, NInput, NInputNumber, NModal, NSpace, NUpload,
   NRadioGroup, NRadioButton, useMessage, NEmpty,
 } from 'naive-ui'
 import { useUserStore } from '../stores/user'
 import { supabase, dbAvailable } from '../lib/supabase'
+import { useRoute } from 'vue-router'
+import { reviewKeys, reviewDrill } from '../lib/review'
+import { KEY_DRILLS, LOCAL_TEXTS } from '../data/texts'
 import KeyDrills from '../components/KeyDrills.vue'
-import { LOCAL_TEXTS } from '../data/texts'
 import { getGameWords } from '../lib/gameWords'
 import { saveLog } from '../lib/records'
 import TypingEngine from '../components/TypingEngine.vue'
@@ -24,7 +26,18 @@ const duration = ref(60)
 const current = ref(null)        // {title, content, id?}
 const result = ref(null)
 const unlocked = ref([])
-const saved = ref(false)
+const logState = ref('')
+const route = useRoute()
+const mistakes = computed(() => reviewKeys(result.value?.errorKeys))
+function review(keys) {
+  if (keys.length) startDrill(reviewDrill(keys))
+}
+onMounted(() => {
+  if (route.query.drill === 'home') startDrill(KEY_DRILLS.find(d => d.key === 'home'))
+  if (route.query.drill === 'review' && user.isLogin && history.state?.reviewUser === user.user.id) {
+    review(reviewKeys(history.state.reviewCounts))
+  }
+})
 const lastResult = ref(null)
 const engine = ref(null)
 
@@ -59,7 +72,7 @@ const filteredTexts = computed(() => texts.value
 function startDrill(d) {
   // 键位练习语言归类：数字/符号类不计入速度成就，字母类按英文轨
   const lang = ['numbers', 'symbols', 'numsym', 'symcombo'].includes(d.key) ? 'num' : 'en'
-  current.value = { title: d.title, content: d.gen(), id: null, isDrill: true, drill: d, lang }
+  current.value = { title: d.title, content: d.gen(), id: null, isDrill: true, drill: d, lang: d.lang || lang }
   phase.value = 'typing'
 }
 function startText(t) {
@@ -101,11 +114,22 @@ async function startWords() {
 async function onFinish(r) {
   result.value = r
   phase.value = 'result'
-  const { saved: ok, unlocked: list } = await saveLog({ kind: 'practice', textId: current.value.id, result: r, lang: current.value.lang || '' })
-  saved.value = ok
-  unlocked.value = list
-  lastResult.value = JSON.parse(localStorage.getItem('kp_last_practice') || 'null')
-  localStorage.setItem('kp_last_practice', JSON.stringify({ cpm: r.cpm, accuracy: r.accuracy }))
+  unlocked.value = []
+  logState.value = user.isLogin ? 'saving' : ''
+  // 共享机房的账号之间不互相比较成绩，缓存异常也不影响提交。
+  const key = 'kp_last_practice:' + (user.user?.id || 'guest')
+  try {
+    lastResult.value = JSON.parse(localStorage.getItem(key) || 'null')
+    localStorage.setItem(key, JSON.stringify({ cpm: r.cpm, accuracy: r.accuracy }))
+  } catch { lastResult.value = null }
+  if (user.isLogin) {
+    const attempt = result.value
+    const { saved, unlocked: list } = await saveLog({ kind: 'practice', textId: current.value.id, result: r, lang: current.value.lang || '' })
+      .catch(() => ({ saved: false, unlocked: [] }))
+    if (result.value !== attempt) return
+    logState.value = saved ? 'saved' : 'failed'
+    unlocked.value = list
+  }
 }
 
 function retry() {
@@ -340,7 +364,11 @@ const DIFF = ['', '初级', '中级', '高级']
     <!-- 结果阶段 -->
     <template v-else>
       <div style="max-width: 560px; margin: 30px auto">
-        <ResultCard :result="result" :unlocked="unlocked" :saved="saved" :compare="lastResult" @retry="retry" @close="phase = 'pick'" />
+        <ResultCard :result="result" :unlocked="unlocked" :save-status="logState" :compare="lastResult" @retry="retry" @close="phase = 'pick'">
+          <n-button v-if="mistakes.length" secondary type="primary" :disabled="logState === 'saving'" @click="review(mistakes)">
+            复练易错键　{{ mistakes.join(' · ') }}
+          </n-button>
+        </ResultCard>
       </div>
     </template>
 

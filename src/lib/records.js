@@ -22,14 +22,16 @@ export async function saveLog({ kind = 'practice', game = '', textId = null, res
     score: result.score || 0, duration_sec: result.activeSec || result.durationSec || 0,
     errors: result.errors || 0, error_keys: result.errorKeys || {},
   }
-  await supabase.from('practice_logs').insert(row)
+  const { error } = await supabase.from('practice_logs').insert(row)
+  if (error) return { saved: false, unlocked }
 
   // 打卡：单次练习 >= 60 秒
   if ((row.duration_sec || 0) >= 60) {
     const { data: c } = await supabase.from('checkins').select('practice_sec').eq('user_id', uid).eq('day', today()).maybeSingle()
     await supabase.from('checkins').upsert({ user_id: uid, day: today(), practice_sec: (c?.practice_sec || 0) + row.duration_sec })
   }
-  unlocked.push(...await evaluateAchievements({ kind, result, lang }))
+  try { unlocked.push(...await evaluateAchievements({ kind, result, lang })) }
+  catch { /* 练习日志已写入 */ }
   return { saved: true, unlocked }
 }
 

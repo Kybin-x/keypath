@@ -189,7 +189,7 @@ async function submitResult() {
     <p v-if="loadError" role="alert">加载任务失败：{{ loadError }}，请刷新重试。</p>
     <template v-if="task">
       <!-- 预览 -->
-      <div v-if="phase === 'preview'" style="max-width: 720px; margin: 0 auto">
+      <div v-if="phase === 'preview'" style="max-width: 880px; margin: 0 auto">
         <n-card>
           <h2 style="margin-top:0">📋 {{ task.title }}</h2>
           <n-space style="margin-bottom: 12px">
@@ -200,11 +200,11 @@ async function submitResult() {
             <n-tag round type="warning">截止 {{ new Date(task.deadline).toLocaleString('zh-CN') }}</n-tag>
             <n-tag round>{{ task.allow_retry ? (task.score_rule === 'best' ? '可重复 · 取最高分' : '可重复 · 取最后一次') : '仅一次机会' }}</n-tag>
           </n-space>
-          <p>未练满规定时长或暂停到截止，本次记为未完成，不计分。</p>
+          <p style="border-left:3px solid var(--kp-primary);background:var(--kp-subtle);padding:10px 14px">未练满规定时长或暂停到截止，本次记为未完成，不计分。</p>
           <p v-if="task.note" style="opacity:.75">{{ task.note }}</p>
           <p v-if="blocked" role="status">{{ blocked }}</p>
           <n-card v-if="text && !blocked" size="small" title="文稿预览" style="margin: 12px 0">
-            <div v-protect-copy class="task-passage" style="max-height: 180px; overflow: auto; opacity: .8; line-height: 1.8">{{ text.content }}</div>
+            <div v-protect-copy class="task-passage" style="max-height: clamp(160px, 30vh, 360px); overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; line-height: 2; padding: 6px; font-size: 16px">{{ text.content }}</div>
           </n-card>
           <div v-if="lastRec" style="font-size: 14px; margin-bottom: 12px">
             上次记录：{{ gradeLabel(lastRec) }} · <b>{{ Math.round(lastRec.cpm) }} CPM</b> · 准确率 {{ lastRec.accuracy }}%

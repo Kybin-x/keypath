@@ -160,13 +160,13 @@ const medal = i => ['🥇', '🥈', '🥉'][i] || (i + 1)
 .live-board { min-height: calc(100vh - 100px); border-radius: 14px; padding: 22px 26px;
   background: linear-gradient(160deg, #0f172a 0%, #1e1b4b 100%); color: #f1f5f9; }
 .live-board:fullscreen { border-radius: 0; padding: 36px 48px; overflow-y: auto; }
-.lb-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 20px; }
+.lb-header { display: flex; flex-wrap: wrap; gap: 12px; overflow-wrap: anywhere; justify-content: space-between; align-items: flex-start; margin-bottom: 20px; }
 .lb-header h1 { margin: 0; font-size: 26px; }
 .live-board:fullscreen .lb-header h1 { font-size: 36px; }
 .sub { margin: 6px 0 0; opacity: .65; font-size: 14px; }
 .lb-actions { display: flex; gap: 8px; }
-.card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
-.live-board:fullscreen .card-grid { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+.card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%,240px), 1fr)); gap: 12px; }
+.live-board:fullscreen .card-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%,280px), 1fr)); gap: 16px; }
 
 /* 卡片用 grid 布局：rank | avatar | name+status | cpm+acc */
 .stu-card {
@@ -209,4 +209,9 @@ const medal = i => ['🥇', '🥈', '🥉'][i] || (i + 1)
 .rank-move { transition: transform .6s cubic-bezier(.22,1,.36,1); }
 .rank-enter-active { transition: all .4s; }
 .rank-enter-from { opacity: 0; transform: scale(.85); }
+@media (max-width: 640px) {
+  .live-board, .live-board:fullscreen { padding: 12px; }
+  .lb-header h1 { font-size: 19px; }
+  .card-grid .stu-card { padding-inline: 6px; column-gap: 5px; }
+}
 </style>
