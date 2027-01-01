@@ -1,5 +1,5 @@
 <script setup>
-import { computed, h, ref, watch } from 'vue'
+import { computed, h, ref, watch, onBeforeUnmount } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   NConfigProvider, NMessageProvider, NDialogProvider, NLayout, NLayoutSider, NLayoutHeader,
@@ -13,7 +13,11 @@ const user = useUserStore()
 const settings = useSettingsStore()
 const route = useRoute()
 const router = useRouter()
-const collapsed = ref(window.innerWidth < 900)
+const narrow = window.matchMedia('(max-width: 899px)')
+const collapsed = ref(narrow.matches)
+function adjustMenu(event) { collapsed.value = event.matches }
+narrow.addEventListener('change', adjustMenu)
+onBeforeUnmount(() => narrow.removeEventListener('change', adjustMenu))
 const content = ref(null)
 watch(() => route.path, () => content.value?.scrollTo({ top: 0, left: 0 }), { flush: 'post' })
 

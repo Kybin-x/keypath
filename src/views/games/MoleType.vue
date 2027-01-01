@@ -31,7 +31,8 @@ function popMole() {
 }
 
 async function start() {
-  WORDS.value = await getGameWords()
+  const bank = await getGameWords()
+  WORDS.value = { ...bank, en: bank.arcade || bank.en }
   state.value = 'playing'
   score.value = 0; timeLeft.value = 60; hits.value = 0; misses.value = 0
   holes.value.forEach(h => { h.mole = null; h.bonk = false; h.float = null })
@@ -93,7 +94,7 @@ onBeforeUnmount(() => { clearInterval(popTimer); clearInterval(clockTimer) })
 </script>
 
 <template>
-  <GameShell title="🎯 打地鼠 MoleType" :score="score" :state="state" :extra="`⏱ ${timeLeft}s`" @restart="start">
+  <GameShell game="mole" title="打地鼠 MoleType" :score="score" :state="state" :extra="`⏱ ${timeLeft}s`" @restart="start">
     <template #setup>
       <n-space vertical align="center">
         <n-radio-group v-model:value="mode">
@@ -111,8 +112,10 @@ onBeforeUnmount(() => { clearInterval(popTimer); clearInterval(clockTimer) })
       <div class="grid">
         <div v-for="h in holes" :key="h.i" class="hole">
           <div v-if="h.mole" class="mole" :class="{ bonk: h.bonk }">
-            <div class="word"><span class="done">{{ h.mole.word.slice(0, h.mole.typed) }}</span>{{ h.mole.word.slice(h.mole.typed) }}</div>
-            {{ h.bonk ? '💫' : '🐹' }}
+            <div class="word"><span class="done">{{ h.mole.word.slice(0, h.mole.typed) }}</span>{{ h.mole.word.slice(h.mole.typed) }}
+              <small v-if="mode === 'en'">{{ WORDS.enMap[h.mole.word] }}</small>
+            </div>
+            <span v-if="h.bonk">💫</span><img v-else width="68" src="/art/icons/mole.webp" alt="">
           </div>
           <div v-if="h.float" class="hole-float">
             <div class="hf-score">{{ h.float.text }}</div>
@@ -121,23 +124,24 @@ onBeforeUnmount(() => { clearInterval(popTimer); clearInterval(clockTimer) })
           <div class="dirt"></div>
         </div>
       </div>
-      <input id="mole-input" class="game-input" autocomplete="off" @input="onInput"
-        @compositionstart="onCompStart" @compositionend="onCompEnd" placeholder="在此输入…（中文模式可直接用拼音输入法）" />
+      <input id="mole-input" class="game-input" @paste.prevent @drop.prevent autocapitalize="off" spellcheck="false" autocomplete="off" @input="onInput"
+        @compositionstart="onCompStart" @compositionend="onCompEnd" :placeholder="mode === 'zh' ? '可使用中文输入法' : '在此输入地鼠头上的英文'" />
     </div>
   </GameShell>
 </template>
 
 <style scoped>
-.field { max-width: 1000px; margin: 0 auto; background: linear-gradient(180deg,#bbf7d0,#86efac);
-  border-radius: 12px; padding: 30px 30px 0; }
-.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; }
+.field { max-width: 1000px; margin: 0 auto; background: url('/art/grass.webp') center / cover #bbf7d0;
+  border-radius: 12px; padding: 12px 3% 0; }
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .hole { position: relative; height: 150px; display: flex; align-items: flex-end; justify-content: center; }
-.dirt { width: 90%; height: 26px; background: #92400e; border-radius: 50%; }
-.mole { position: absolute; bottom: 14px; font-size: 40px; text-align: center; animation: pop .2s; }
+.dirt { width: 86%; height: 24px; box-shadow:0 4px 0 #d49b55, 0 7px 8px #443d1444; background:radial-gradient(ellipse at 50% 90%, #a15b24, #4a270f 75%); border-radius: 50%; }
+.mole { max-width:100%; line-height:1.35; color:#172345; overflow-wrap:anywhere; position: absolute; bottom: 14px; font-size: 40px; text-align: center; animation: pop .2s; }
 .mole.bonk { transform: scale(1.2); }
 @keyframes pop { from { transform: translateY(30px); opacity: 0; } }
 .word { font-size: 15px; font-weight: 800; background: #fff; border-radius: 8px; padding: 1px 8px;
   margin-bottom: 4px; font-family: 'JetBrains Mono', monospace; box-shadow: 0 2px 6px rgba(0,0,0,.15); }
+.word small { display:block; max-height:3em; overflow:auto; color:#225fa4; }
 .word .done { color: #10b981; }
 .hole-float { position: absolute; top: 0; left: 50%; transform: translateX(-50%); text-align: center;
   z-index: 3; pointer-events: none; animation: holeFloat 1.3s ease-out forwards; }

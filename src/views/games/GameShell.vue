@@ -7,6 +7,7 @@ import { getMuted, setMuted } from '../../lib/sound'
 
 defineProps({
   title: String,
+  game: String,
   score: { type: Number, default: 0 },
   state: { type: String, default: 'ready' }, // ready | playing | over
   extra: { type: String, default: '' },
@@ -23,7 +24,7 @@ function toggleMute() {
 <template>
   <div class="shell">
     <n-space justify="space-between" align="center" style="margin-bottom: 12px">
-      <h2 style="margin:0">{{ title }}</h2>
+      <h2><img class="mascot" :src="`/art/icons/${game}.webp`" alt="">{{ title }}</h2>
       <n-space align="center">
         <span v-if="extra" class="extra">{{ extra }}</span>
         <span class="score">得分 {{ score }}</span>
@@ -32,8 +33,11 @@ function toggleMute() {
       </n-space>
     </n-space>
 
-    <n-card v-if="state === 'ready'" class="setup">
-      <slot name="setup" />
+    <n-card v-if="state === 'ready'" class="setup" content-style="padding:0">
+      <div class="intro">
+        <img class="cover" :src="`/art/${game}.webp`" alt="" />
+        <div class="settings"><slot name="setup" /></div>
+      </div>
     </n-card>
 
     <template v-else>
@@ -41,6 +45,7 @@ function toggleMute() {
         <slot />
         <div v-if="state === 'over'" class="overlay">
           <div class="over-card">
+            <img width="84" :src="`/art/icons/${game}.webp`" alt="">
             <div class="over-title">游戏结束</div>
             <div class="over-score">{{ score }} 分</div>
             <slot name="over" />
@@ -57,11 +62,21 @@ function toggleMute() {
 
 <style scoped>
 .shell { margin-inline: auto; max-width: 1160px; }
-.setup { text-align: center; padding: clamp(12px, 4vh, 46px) 0; max-width: 820px; margin: 4vh auto 0; border-top: 4px solid var(--kp-primary); }
+.setup { text-align: center; max-width: 960px; margin: 4vh auto 0; overflow:hidden; border-radius:20px; }
+.intro { display:grid; grid-template-columns:45% minmax(0,1fr); }
+.cover { width:100%; height:100%; min-height:320px; object-fit:cover; }
+.settings { padding:clamp(18px,3vw,40px); align-self:center; }
+.shell h2 { font-size:21px; display:flex; justify-content:center; align-items:center; gap:10px; margin:0; }
+.mascot { width:48px; height:48px; }
+@media(max-width:1020px) {
+  .intro { grid-template-columns:100%; }
+  .cover { min-height:0; height:clamp(145px,30vh,260px); }
+  .setup { max-width:580px; margin-top:12px; }
+  .settings { padding:18px 10px; }
+}
 .setup :deep(p) { opacity: .78; line-height: 1.9; }
-.shell h2 { font-size: 21px; }
 .setup :deep(.n-radio-group) { justify-content: center; }
-.setup :deep(.n-select) { max-width: 100%; }
+.setup :deep(.n-select) { max-width: min(100%, calc(100vw - 124px)); }
 .shell .overlay { padding: 10px; overflow: auto; }
 .shell .over-card { margin: auto; max-width: 100%; padding: clamp(14px, 3vw, 36px); }
 

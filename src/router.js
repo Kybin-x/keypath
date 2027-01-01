@@ -7,6 +7,7 @@ const routes = [
   { path: '/login', component: () => import('./views/Login.vue') },
   { path: '/practice', component: () => import('./views/Practice.vue') },
   { path: '/games', component: () => import('./views/Games.vue') },
+  { path: '/games/reef', component: () => import('./views/games/PearlDive.vue') },
   { path: '/games/garden', component: () => import('./views/games/GlowGarden.vue') },
   { path: '/games/orbit', component: () => import('./views/games/StarOrbit.vue') },
   { path: '/games/space', component: () => import('./views/games/SpaceType.vue') },

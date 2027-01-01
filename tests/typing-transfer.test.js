@@ -102,3 +102,28 @@ it('教师关闭暂停会立即恢复计时，暂停时仍可由任务截止强�
     expect(wrapper.emitted('finish')[0][0]).toMatchObject({ durationSec: 3, typedChars: 1, endedPaused: true })
   } finally { vi.useRealTimers() }
 })
+
+it('课堂打字同步显示释义，支持退格、暂停和短文循环', async () => {
+  const el = setup(true, 'Cat dog')
+  await wrapper.setProps({ allowPause:true, durationSec:60, meanings:{ cat:'小猫' } })
+  const hint = () => wrapper.get('.english-hint').text()
+  expect(hint()).toContain('小猫')
+  input(el, 'Cat ')
+  await wrapper.vm.$nextTick()
+  expect(hint()).toContain('狗')
+  await wrapper.get('input').trigger('keydown', { key: 'Backspace' })
+  expect(hint()).toContain('小猫')
+  await wrapper.get('.pause-toggle').trigger('click')
+  expect(wrapper.find('.english-hint').exists()).toBe(false)
+  await wrapper.get('.pause-toggle').trigger('click')
+  input(el, ' dog')
+  await wrapper.vm.$nextTick()
+  expect(hint()).toContain('小猫')
+  expect(wrapper.vm.stats().typedChars).toBe(7)
+})
+it('键位练习不显示误导性的单词释义', async () => {
+  setup(false, 'asdf jkl;')
+  expect(wrapper.find('.english-hint').exists()).toBe(false)
+  await wrapper.setProps({ translateEnglish:false, text:'cat' })
+  expect(wrapper.find('.english-hint').exists()).toBe(false)
+})

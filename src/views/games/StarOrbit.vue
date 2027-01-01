@@ -83,9 +83,9 @@ onBeforeUnmount(() => { clearTimeout(timer); window.removeEventListener('keydown
 </script>
 
 <template>
-  <GameShell title="🌌 星图记忆" :state="state" :score="score" :extra="state === 'ready' ? '' : '第 ' + stage + ' / 10 关'" @restart="start">
+  <GameShell game="orbit" title="星图记忆" :state="state" :score="score" :extra="state === 'ready' ? '' : '第 ' + stage + ' / 10 关'" @restart="start">
     <template #setup>
-      <div class="preview">✦　✧　✦</div>
+      <img width="72" src="/art/icons/orbit.webp" alt="">
       <h2>记住星星亮起的顺序</h2>
       <p>等星星闪完，再依次按下对应的基准键。也可以直接点选星星。</p>
       <p>共 10 关，猜错会消耗一颗心。保留的心越多，过关得分越高。</p>
@@ -118,11 +118,10 @@ onBeforeUnmount(() => { clearTimeout(timer); window.removeEventListener('keydown
 </template>
 
 <style scoped>
-.preview { color: var(--kp-primary); font-size: 38px; }
 .sky { padding: 36px 12px 64px; color: white; border-radius: 20px; text-align: center; background:
   radial-gradient(circle at 10% 20%, #fff7 1px, transparent 1.6px) 0 0 / 83px 73px,
   radial-gradient(circle at 43% 67%, #bbdeff99 1px, transparent 1.6px) 0 0 / 117px 107px,
-  radial-gradient(ellipse at 50% 120%,#6451ae,#222956 65%,#111831); }
+  linear-gradient(#07173455,#0e144077),url('/art/galaxy.webp') center / cover #111831; }
 .map { width: min(88%,440px); margin-bottom: 8px; }
 .lives { color: #ff96b9; font-size: 23px; }
 .sequence, .stars { display: flex; justify-content: center; gap: clamp(4px,1vw,14px); }

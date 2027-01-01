@@ -122,7 +122,7 @@ const entries = computed(() => [
     <div class="links features">
       <router-link v-for="g in games.filter(g => g.fresh)" :key="g.id" :to="'/games/' + g.id">
         <n-card hoverable><div class="feature">
-          <div class="tile" :style="{ background: g.color + '20' }">{{ g.icon }}</div>
+          <img class="tile" :src="`/art/icons/${g.id}.webp`" alt="" />
           <div><b>{{ g.name }}</b><small>{{ g.desc }}</small></div>
           <span>→</span>
         </div></n-card>
@@ -144,7 +144,8 @@ p { margin: 10px 0 24px; font-size: 15px; opacity: .78; }
 .links,.stats { display: grid; gap: 16px; grid-template-columns: repeat(4,minmax(0,1fr)); }
 .stats { grid-template-columns: 2fr repeat(3,1fr); align-items: center; }
 progress { display: block; accent-color: var(--kp-primary); width: 95%; height: 12px; margin: 7px 0; }
-.features { grid-template-columns: 1fr 1fr; }
+.features { grid-template-columns: repeat(3,minmax(0,1fr)); }
+.features img { width: 66px; height: 66px; }
 .feature { flex-wrap: nowrap; }
 a { color: var(--kp-primary); text-decoration: none; }
 .tile { flex: none; font-size: 26px; width: 50px; height: 50px; display: grid; place-items: center; border-radius: 15px; }

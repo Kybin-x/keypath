@@ -6,6 +6,7 @@ import { GAME_WORDS } from '../../data/texts'
 import { confetti } from '../../lib/confetti'
 import { playFx } from '../../lib/sound'
 import { saveLog } from '../../lib/records'
+import EnglishHint from '../../components/EnglishHint.vue'
 import GameShell from './GameShell.vue'
 
 const message = useMessage()
@@ -89,7 +90,7 @@ onBeforeUnmount(() => clearInterval(timer))
 </script>
 
 <template>
-  <GameShell title="💣 拆弹游戏 BombType" :score="score" :state="state" :extra="`第 ${level} 关`" @restart="start">
+  <GameShell game="bomb" title="拆弹游戏 BombType" :score="score" :state="state" :extra="`第 ${level} 关`" @restart="start">
     <template #setup>
       <n-space vertical align="center">
         <p style="opacity:.6">在引线烧完前打出拆弹密码！打错字符引线会加速缩短。</p>
@@ -99,7 +100,7 @@ onBeforeUnmount(() => clearInterval(timer))
     <template #over><p>坚持到了第 {{ level }} 关 💥</p></template>
 
     <div class="bomb-area" tabindex="0" @keydown="onKeydown" id="bomb-input">
-      <div class="bomb" :class="{ danger: fuse < 30 && !exploded, exploded }">{{ exploded ? '💥' : '💣' }}</div>
+      <div class="bomb" :class="{ danger: fuse < 30 && !exploded, exploded }"><span v-if="exploded">💥</span><img v-else width="120" src="/art/icons/bomb.webp" alt=""></div>
       <div class="fuse-bar">
         <div class="fuse-fill" :style="{ width: fuse + '%' }" :class="{ danger: fuse < 30 }"></div>
         <span class="spark" :style="{ left: `calc(${fuse}% - 10px)` }">✨</span>
@@ -107,13 +108,14 @@ onBeforeUnmount(() => clearInterval(timer))
       <div class="code">
         <span class="done">{{ code.slice(0, pos) }}</span><span class="cur">{{ code[pos] === ' ' ? '␣' : code[pos] }}</span><span class="rest">{{ code.slice(pos + 1) }}</span>
       </div>
+      <EnglishHint :text="code" :position="pos" />
       <p class="hint">点击此区域后直接敲键盘输入</p>
     </div>
   </GameShell>
 </template>
 
 <style scoped>
-.bomb-area { max-width: 640px; margin: 0 auto; background: linear-gradient(180deg,#1f2937,#111827);
+.bomb-area { max-width: 640px; margin: 0 auto; background: linear-gradient(#161024cc,#140f27ed),url('/art/bomb.webp') center / cover;
   border-radius: 12px; padding: 30px; text-align: center; outline: none; color: #fff; cursor: text; }
 .bomb-area:focus { box-shadow: 0 0 0 3px var(--kp-primary); }
 .bomb { font-size: 72px; }

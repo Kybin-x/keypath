@@ -80,7 +80,7 @@ function startText(t) {
   phase.value = 'typing'
 }
 
-// ---- 单词练习（打完单词显示中文释义） ----
+// ---- 单词练习（同步显示中文释义） ----
 const wordLang = ref('en')         // en | zh
 const wordCount = ref(20)
 const wordCustomCount = ref(20)
@@ -265,7 +265,7 @@ const DIFF = ['', '初级', '中级', '高级']
                 <span class="lc-icon">🔤</span>
                 <div class="lc-body">
                   <div class="lc-title">英文单词</div>
-                  <div class="lc-desc">打对立即显示中文释义</div>
+                  <div class="lc-desc">同步显示中文释义</div>
                 </div>
                 <span class="lc-badge">{{ wordStats.enTotal }} 词</span>
               </div>
@@ -297,7 +297,7 @@ const DIFF = ['', '初级', '中级', '高级']
               </n-button>
             </div>
             <p class="word-hint">
-              {{ wordLang === 'en' ? '每打对一个单词，立即浮现中文释义，边打字边记忆。' : '词库由老师在后台「词库管理」中配置，支持批量导入。' }}
+              {{ wordLang === 'en' ? '输入时同步显示当前单词的中文释义。' : '词库由老师在后台「词库管理」中配置，支持批量导入。' }}
             </p>
           </div>
         </n-tab-pane>
@@ -358,7 +358,7 @@ const DIFF = ['', '初级', '中级', '高级']
         </n-space>
       </n-space>
       <TypingEngine ref="engine" :text="current.content" :duration-sec="effectiveDuration" :loop="effectiveDuration > 0"
-        :meanings="current.meanings || null" @finish="onFinish" />
+        :translate-english="!current.isDrill" :meanings="current.meanings || null" @finish="onFinish" />
     </template>
 
     <!-- 结果阶段 -->

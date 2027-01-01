@@ -53,15 +53,16 @@ function spawn() {
   const words = mode.value === 'letters' ? WORDS.value.letters : WORDS.value[mode.value]
   blocks.value.push({
     id: idSeq++, word: words[Math.floor(Math.random() * words.length)], typed: 0,
-    x: 30 + Math.random() * (W.value - 130), y: -28,
+    x: 80 + Math.random() * (W.value - 160), y: -28,
     speed: 0.3 + level.value * 0.1 + Math.random() * 0.15,
     hue: Math.floor(Math.random() * 360),
   })
 }
 
 async function start() {
-  WORDS.value = await getGameWords()
-  W.value = Math.min(1200, Math.max(700, (document.querySelector('.shell')?.clientWidth || 940) - 8))
+  const bank = await getGameWords()
+  WORDS.value = { ...bank, en: bank.arcade || bank.en }
+  W.value = Math.min(1200, Math.max(160, (document.querySelector('.shell')?.clientWidth || 940) - 8))
   H.value = Math.min(620, Math.max(460, Math.round(window.innerHeight * 0.58)))
   state.value = 'playing'
   score.value = 0; combo.value = 0; maxCombo.value = 0; level.value = 1; lives.value = 5
@@ -136,7 +137,7 @@ onBeforeUnmount(() => { cancelAnimationFrame(raf); clearInterval(spawnTimer) })
 </script>
 
 <template>
-  <GameShell title="🌊 文字消消乐 WordCrush" :score="score" :state="state"
+  <GameShell game="crush" title="文字消消乐 WordCrush" :score="score" :state="state"
     :extra="`关卡 ${level} ｜ ❤️ ${lives} ｜ 连击 ×${combo}`" @restart="start">
     <template #setup>
       <n-space vertical align="center">
@@ -155,24 +156,26 @@ onBeforeUnmount(() => { cancelAnimationFrame(raf); clearInterval(spawnTimer) })
 
     <div ref="arena" class="pool" :style="{ width: '100%', maxWidth: W + 'px', height: H + 'px' }">
       <div v-for="b in blocks" :key="b.id" class="block"
-        :style="{ left: b.x + 'px', top: b.y + 'px', background: `hsl(${b.hue} 70% 55%)` }">
+        :style="{ left: b.x + 'px', top: b.y + 'px', background: `hsl(${b.hue} 65% 36%)` }">
         <span class="done">{{ b.word.slice(0, b.typed) }}</span><span>{{ b.word.slice(b.typed) }}</span>
+        <small v-if="mode === 'en'">{{ WORDS.enMap[b.word] }}</small>
       </div>
       <div v-for="fx in effects" :key="fx.id" class="float-fx" :class="fx.cls"
         :style="{ left: fx.x + 'px', top: fx.y + 'px' }">{{ fx.text }}</div>
-      <div v-if="comboFlash" :key="comboFlash.id" class="combo-flash">🔥 连击 ×{{ comboFlash.n }}</div>
-      <input id="crush-input" class="game-input" autocomplete="off" @input="onInput"
-        @compositionstart="onCompStart" @compositionend="onCompEnd" placeholder="在此输入…（中文模式可直接用拼音输入法）" />
+      <div v-if="comboFlash" :key="comboFlash.id" class="combo-flash"><img src="/art/icons/crush.webp" alt="" width="66"> 连击 ×{{ comboFlash.n }}</div>
+      <input id="crush-input" class="game-input" @paste.prevent @drop.prevent autocapitalize="off" spellcheck="false" autocomplete="off" @input="onInput"
+        @compositionstart="onCompStart" @compositionend="onCompEnd" :placeholder="mode === 'zh' ? '可使用中文输入法' : '在此输入方块上的英文'" />
     </div>
   </GameShell>
 </template>
 
 <style scoped>
 .pool { position: relative; margin: 0 auto; border-radius: 12px; overflow: hidden; max-width: 100%;
-  background: linear-gradient(180deg, #e0f2fe 0%, #bae6fd 100%); }
-.block { position: absolute; padding: 6px 12px; border-radius: 10px; color: #fff; font-weight: 800;
+  background: url('/art/beach.webp') center / cover #e0f2fe; }
+.block { width:max-content; text-align:center; max-width:154px; box-sizing:border-box; transform:translateX(-50%); overflow-wrap:anywhere; border-top:3px solid #fff6; position: absolute; padding: 6px 12px; border-radius: 10px; color: #fff; font-weight: 800;
   font-family: 'JetBrains Mono', monospace; box-shadow: 0 4px 10px rgba(0,0,0,.2); }
 .block .done { color: #fde047; }
+small { display:block; font:600 13px/1.4 sans-serif; color:#fff6c0; }
 .game-input { position: absolute; bottom: 0; left: 0; width: 100%; border: none; padding: 8px 14px;
   font-size: 16px; background: rgba(255,255,255,.92); outline: none; font-family: 'JetBrains Mono', monospace; }
 .float-fx { position: absolute; transform: translateX(-50%); z-index: 3; pointer-events: none;
@@ -182,8 +185,9 @@ onBeforeUnmount(() => { cancelAnimationFrame(raf); clearInterval(spawnTimer) })
   padding: 3px 12px; border-radius: 14px; box-shadow: 0 2px 10px rgba(0,0,0,.2); }
 @keyframes floatup { 0% { opacity: 0; margin-top: 6px; } 15% { opacity: 1; margin-top: 0; }
   80% { opacity: 1; } 100% { opacity: 0; margin-top: -34px; } }
-.combo-flash { position: absolute; left: 50%; top: 36%; transform: translate(-50%, -50%);
-  font-size: 44px; font-weight: 900; color: #f59e0b; -webkit-text-stroke: 2px #fff;
+.combo-flash img { vertical-align:middle; }
+.combo-flash { white-space:nowrap; position: absolute; left: 50%; top: 36%; transform: translate(-50%, -50%);
+  font-size: clamp(22px,4vw,44px); font-weight: 900; color: #f59e0b; -webkit-text-stroke: 2px #fff;
   z-index: 4; pointer-events: none; animation: comboPop .9s ease-out forwards; }
 @keyframes comboPop { 0% { transform: translate(-50%,-50%) scale(.3); opacity: 0; }
   30% { transform: translate(-50%,-50%) scale(1.25); opacity: 1; }

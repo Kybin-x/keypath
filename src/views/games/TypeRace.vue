@@ -211,7 +211,7 @@ function restart() {
 </script>
 
 <template>
-  <GameShell title="🏃 赛跑竞速 TypeRace" :score="score" :state="state === 'lobby' || state === 'countdown' || state === 'racing' ? 'playing' : state" @restart="restart">
+  <GameShell game="race" title="赛跑竞速 TypeRace" :score="score" :state="state === 'lobby' || state === 'countdown' || state === 'racing' ? 'playing' : state" @restart="restart">
     <template #setup>
       <n-space vertical align="center" :size="18">
         <!-- 文稿选择 -->
@@ -262,7 +262,7 @@ function restart() {
           <span class="pname" :class="{ me: p.key === myKey }">{{ p.name }}</span>
           <div class="lane">
             <div class="runner" :style="{ left: `calc(${(p.progress * 100).toFixed(1)}% - 14px)` }">
-              <span v-if="!p.done && p.cpm > 80" class="dust">💨</span>{{ p.done ? '🏆' : '🏃' }}
+              <span v-if="!p.done && p.cpm > 80" class="dust">💨</span><span v-if="p.done">🏆</span><img v-else width="29" src="/art/icons/race.webp" alt="">
             </div>
           </div>
           <span class="pcpm">{{ Math.round(p.cpm) }} CPM</span>
@@ -285,7 +285,7 @@ function restart() {
 .lane { flex: 1; position: relative; height: 30px; background: rgba(127,127,127,.12);
   border-radius: 15px; border-right: 4px solid #10b981; }
 .runner { position: absolute; top: 1px; font-size: 22px; transition: left .15s linear; white-space: nowrap; }
-.dust { display: inline-block; animation: dustPuff .5s infinite; font-size: 16px; }
+.dust { position:absolute; right:100%; display: inline-block; animation: dustPuff .5s infinite; font-size: 16px; }
 @keyframes dustPuff { 0% { opacity: .9; transform: translateX(0) scale(1); }
   100% { opacity: .2; transform: translateX(-8px) scale(1.4); } }
 .pcpm { width: 76px; font-size: 12px; opacity: .7; font-variant-numeric: tabular-nums; }

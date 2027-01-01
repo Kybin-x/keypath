@@ -61,7 +61,7 @@ function spawn() {
   const word = words[Math.floor(Math.random() * words.length)]
   enemies.value.push({
     id: idSeq++, word, typed: 0,
-    x: 40 + Math.random() * (W.value - 120),
+    x: 80 + Math.random() * (W.value - 160),
     y: -20,
     speed: cfg.value.baseSpeed + level.value * cfg.value.speedIncrement + Math.random() * 0.2,
   })
@@ -69,9 +69,10 @@ function spawn() {
 
 async function start() {
   await loadConfig()
-  WORDS.value = await getGameWords()
+  const bank = await getGameWords()
+  WORDS.value = { ...bank, en: bank.arcade || bank.en }
   // 画布自适应容器宽度（开始时 arena 未渲染，量外层 shell）
-  W.value = Math.min(1200, Math.max(700, (document.querySelector('.shell')?.clientWidth || 940) - 8))
+  W.value = Math.min(1200, Math.max(160, (document.querySelector('.shell')?.clientWidth || 940) - 8))
   H.value = Math.min(640, Math.max(480, Math.round(window.innerHeight * 0.62)))
   state.value = 'playing'
   effects.value = []
@@ -152,7 +153,7 @@ onBeforeUnmount(() => { cancelAnimationFrame(raf); clearInterval(spawnTimer) })
 </script>
 
 <template>
-  <GameShell title="🚀 太空射击 SpaceType" :score="score" :state="state" :extra="`关卡 ${level} ｜ ❤️ ${lives}`" @restart="start">
+  <GameShell game="space" title="太空射击 SpaceType" :score="score" :state="state" :extra="`关卡 ${level} ｜ ❤️ ${lives}`" @restart="start">
     <template #setup>
       <n-space vertical align="center">
         <n-radio-group v-model:value="mode">
@@ -167,9 +168,10 @@ onBeforeUnmount(() => { cancelAnimationFrame(raf); clearInterval(spawnTimer) })
 
     <div ref="arena" class="space" :style="{ width: '100%', maxWidth: W + 'px', height: H + 'px' }" @click="$el?.querySelector('#space-input')?.focus()">
       <div v-for="e in enemies" :key="e.id" class="enemy" :style="{ left: e.x + 'px', top: e.y + 'px' }">
-        <div class="ship">👾</div>
+        <div class="ship"><i></i></div>
         <div class="word">
           <span class="done">{{ e.word.slice(0, e.typed) }}</span><span>{{ e.word.slice(e.typed) }}</span>
+          <small v-if="mode === 'en'">{{ WORDS.enMap[e.word] }}</small>
         </div>
       </div>
       <template v-for="fx in effects" :key="fx.id">
@@ -178,20 +180,22 @@ onBeforeUnmount(() => { cancelAnimationFrame(raf); clearInterval(spawnTimer) })
         <div v-else-if="fx.type === 'boom'" class="boom" :style="{ left: fx.x + 'px', top: fx.y + 'px' }">💥</div>
         <div v-else class="float-fx" :class="fx.cls" :style="{ left: fx.x + 'px', top: fx.y + 'px' }">{{ fx.text }}</div>
       </template>
-      <div class="cannon">🛸</div>
-      <input id="space-input" class="game-input" autocomplete="off" @input="onInput"
+      <img class="cannon" width="66" src="/art/icons/space.webp" alt="">
+      <input id="space-input" class="game-input" @paste.prevent @drop.prevent autocapitalize="off" spellcheck="false" autocomplete="off" @input="onInput"
         @compositionstart="onCompStart" @compositionend="onCompEnd"
-        placeholder="在此输入…（中文模式可直接用拼音输入法）" />
+        :placeholder="mode === 'zh' ? '可使用中文输入法' : '在此输入敌机上的英文'" />
     </div>
   </GameShell>
 </template>
 
 <style scoped>
 .space { position: relative; margin: 0 auto; border-radius: 12px; overflow: hidden;
-  background: linear-gradient(180deg, #0b1026 0%, #1a1f3d 100%); max-width: 100%; }
-.enemy { position: absolute; text-align: center; transform: translateX(-50%); }
-.ship { font-size: 28px; }
-.word { background: rgba(0,0,0,.5); color: #fff; padding: 1px 8px; border-radius: 8px; font-weight: 700;
+  background: url('/art/galaxy.webp') center / cover #0b1026; max-width: 100%; }
+.enemy { width:max-content; max-width:158px; overflow-wrap:anywhere; position: absolute; text-align: center; transform: translateX(-50%); }
+.ship { position:relative; width:42px; margin:12px auto 5px; height:12px; border-radius:50%; background:linear-gradient(#f1efff,#8972f9 60%,#5634b4); box-shadow:0 4px 9px #60f5ff80; }
+.ship::before { content:""; position:absolute; left:11px; bottom:6px; width:20px; height:15px; border-radius:14px 14px 5px 5px; background:radial-gradient(circle at 30% 25%,white,#5beafc 24%,#1368c0 86%); border:1px solid #99f4ff; }
+.ship i { position:absolute; left:19px; bottom:2px; width:4px; height:3px; border-radius:50%; background:#fcf987; box-shadow:-11px -1px #fcf987,11px -1px #fcf987; }
+.word { background: rgba(4,12,45,.86); color: #fff; padding: 1px 8px; border-radius: 8px; font-weight: 700;
   font-family: 'JetBrains Mono', monospace; }
 .word .done { color: #34d399; }
 .cannon { position: absolute; bottom: 32px; left: 50%; transform: translateX(-50%); font-size: 34px; }
@@ -211,6 +215,7 @@ onBeforeUnmount(() => { cancelAnimationFrame(raf); clearInterval(spawnTimer) })
   padding: 3px 12px; border-radius: 14px; box-shadow: 0 2px 10px rgba(0,0,0,.35); }
 @keyframes floatup { 0% { opacity: 0; margin-top: 6px; } 15% { opacity: 1; margin-top: 0; }
   80% { opacity: 1; } 100% { opacity: 0; margin-top: -34px; } }
+small { display:block; font:600 13px/1.4 sans-serif; color:#fff6c0; }
 .game-input { position: absolute; bottom: 0; left: 0; width: 100%; border: none; padding: 8px 14px;
   font-size: 16px; background: rgba(255,255,255,.92); outline: none; font-family: 'JetBrains Mono', monospace; }
 </style>

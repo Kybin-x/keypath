@@ -2,6 +2,7 @@
 import { nextTick, onBeforeUnmount, ref } from 'vue'
 import { NButton, NRadioButton, NRadioGroup } from 'naive-ui'
 import { getGameWords } from '../../lib/gameWords'
+import { gloss } from '../../lib/english'
 import { GAME_WORDS } from '../../data/texts'
 import { useGameRound } from '../../lib/gameRound'
 import { playFx, playKey } from '../../lib/sound'
@@ -11,6 +12,7 @@ const { state, score, status, begin, finish } = useGameRound('garden')
 const lang = ref('en')
 const loading = ref(false)
 const input = ref(null)
+const meanings = ref({})
 const word = ref('')
 const typed = ref('')
 const flowers = ref(0)
@@ -33,8 +35,10 @@ async function start() {
   const words = await getGameWords().catch(() => GAME_WORDS)
   if (disposed) return
   loading.value = false
+  meanings.value = words.enMap
   const valid = lang.value === 'en' ? /^[a-z]{1,14}$/i : /^[\u3400-\u9fff]{1,8}$/
-  pool = words[lang.value].filter(w => typeof w === 'string' && valid.test(w)).map(w => w.toLowerCase())
+  const list = lang.value === 'en' ? words.arcade || words.en : words.zh
+  pool = list.filter(w => typeof w === 'string' && valid.test(w)).map(w => w.toLowerCase())
   if (!pool.length) pool = GAME_WORDS[lang.value]
   begin()
   errors = hits = combo.value = longest.value = flowers.value = 0
@@ -86,9 +90,8 @@ onBeforeUnmount(() => { disposed = true; clearInterval(timer) })
 </script>
 
 <template>
-  <GameShell title="🌷 萤火花园" :state="state" :score="score" :extra="state === 'ready' ? '' : '剩余 ' + seconds + ' 秒'" @restart="start">
+  <GameShell game="garden" title="萤火花园" :state="state" :score="score" :extra="state === 'ready' ? '' : '剩余 ' + seconds + ' 秒'" @restart="start">
     <template #setup>
-      <div style="font-size:40px">🌱　🌷　🌻</div>
       <h2>用 60 秒种一座花园</h2>
       <p>输入完整词语，花朵就会绽放。连续拼对有额外奖励，打错后从当前字继续。</p>
       <n-radio-group v-model:value="lang" :disabled="loading">
@@ -101,13 +104,13 @@ onBeforeUnmount(() => { disposed = true; clearInterval(timer) })
       <div class="bar" :style="{ width: seconds / 60 * 100 + '%' }"></div>
       <div>已开花 {{ flowers }} 朵　·　连续 {{ combo }} 词</div>
       <div class="word"><span>{{ typed }}</span>{{ word.slice(typed.length) }}</div>
+      <div v-if="lang === 'en'" class="meaning">{{ gloss(word, meanings) || '暂无释义' }}</div>
+      <img class="fly" src="/art/icons/garden.webp" alt="">
       <input ref="input" :disabled="state !== 'playing'" :class="{ missed }" aria-label="输入上方词语"
         autocomplete="off" autocapitalize="off" spellcheck="false" :placeholder="lang === 'zh' ? '请使用中文输入法' : '输入上方单词'"
         @paste.prevent @drop.prevent @input="read" @compositionend="read" />
       <p aria-live="polite">{{ missed ? '再试一次，接着输入「' + word[typed.length] + '」' : '打对后自动换词' }}</p>
       <svg viewBox="0 0 900 180" aria-hidden="true">
-        <path fill="#226a63" d="M0 80Q200 20 450 90T900 70V180H0Z"/>
-        <path fill="#15534d" d="M0 120Q300 180 540 100T900 90V180H0Z"/>
         <circle v-for="i in 28" :key="i" :cx="i*187%900" :cy="i*71%124" r="2.5" fill="#fff9b2" class="glow" :style="{ animationDelay: -i*.3+'s' }"/>
         <g v-for="i in Math.min(flowers, 28)" :key="'f'+i" :transform="'translate('+(28+(i*13%28)*31)+','+(75+i*43%65)+')'">
           <path stroke="#91ce76" stroke-width="4" d="M0 0v40m0-10l12-10m-12 5l-9-11"/>
@@ -125,9 +128,11 @@ onBeforeUnmount(() => { disposed = true; clearInterval(timer) })
 </template>
 
 <style scoped>
-.garden { position: relative; background: radial-gradient(ellipse at 50% 110%,#298376,#133957 65%,#101e38); border-radius: 18px; overflow: hidden; text-align: center; color: white; padding: 32px 0 0; }
+.garden { position: relative; background: linear-gradient(#081635aa,#0a1f4733),url('/art/meadow.webp') center / cover #133957; border-radius: 18px; overflow: hidden; text-align: center; color: white; padding: 32px 0 0; }
 .bar { position: absolute; top: 0; height: 6px; background: #91f7cf; transition: width 1s linear; }
-.word { font-size: clamp(24px,5vw,52px); font-weight: bold; letter-spacing: 2px; margin: 28px 12px; overflow-wrap: anywhere; }
+.word { font-size: clamp(24px,5vw,52px); font-weight: bold; letter-spacing: 2px; margin: 22px 12px 10px; overflow-wrap: anywhere; }
+.meaning { font-size:20px; color:#fff8b4; margin-bottom:18px; text-shadow:0 2px 6px #09183d; }
+.fly { position:absolute; bottom:14%; left:9%; width:9%; animation:blink 2s infinite alternate; pointer-events:none; }
 .word span { color: #74f9b4; }
 input { padding: 12px; width: min(300px,90%); text-align: center; color: #12434a; font-size: 17px; border-radius: 12px; border: 3px solid transparent; outline: none; }
 input:focus { border-color: #85ecc0; }
@@ -137,5 +142,5 @@ svg { display: block; width: 100%; max-height: 220px; }
 .bloom { animation: bloom .35s ease-out; }
 @keyframes blink { to { opacity: .3; transform: translateY(-12px); } }
 @keyframes bloom { from { transform: scale(.1); } }
-@media (prefers-reduced-motion: reduce) { .glow,.bloom { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .fly,.glow,.bloom { animation: none; } }
 </style>

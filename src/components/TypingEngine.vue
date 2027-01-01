@@ -3,6 +3,7 @@
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { useSettingsStore } from '../stores/settings'
 import { playKey } from '../lib/sound'
+import EnglishHint from './EnglishHint.vue'
 import KeyboardView from './KeyboardView.vue'
 import { pinyin } from 'pinyin-pro'
 
@@ -15,7 +16,8 @@ const props = defineProps({
   allowPause: { type: Boolean, default: false },
   autoFocus: { type: Boolean, default: true },
   preventPaste: { type: Boolean, default: false }, // 课堂任务禁止粘贴、拖入，正常输入法不受限制
-  meanings: { type: Object, default: null }, // {word: 中文释义}，打完单词后浮现
+  meanings: { type: Object, default: null },
+  translateEnglish: { type: Boolean, default: true },
 })
 const emit = defineEmits(['finish', 'progress', 'pause-change'])
 
@@ -43,6 +45,8 @@ let lastKeyTs = 0
 let startTs = 0
 
 const baseText = computed(() => props.text.replace(/\r\n/g, '\n').replace(/\s+$/g, ''))
+// 旧版文稿库中还包含以英文标记的基准键位序列。
+const hasEnglish = computed(() => /[a-z]/i.test(baseText.value) && !/^(?=.*;)[asdfjkl;\s]+$/i.test(baseText.value))
 const fullTarget = ref('')
 
 function reset() {
@@ -110,24 +114,6 @@ function consume(chars) {
   emit('progress', stats())
 }
 
-// 释义浮现：到达单词边界且整词打对时显示中文
-const flash = ref(null)
-let flashTimer = null, flashSeq = 0
-function checkWordMeaning(boundaryPos) {
-  if (!props.meanings) return
-  const t = fullTarget.value
-  let s = boundaryPos - 1
-  while (s >= 0 && !/[\s\n]/.test(t[s])) s--
-  const word = t.slice(s + 1, boundaryPos)
-  const meaning = props.meanings[word] || props.meanings[word?.toLowerCase()]
-  if (!word || !meaning) return
-  // 仅整词全部打对时显示
-  for (let i = s + 1; i < boundaryPos; i++) if (typedStates.value[i] !== 'ok') return
-  flash.value = { word, meaning, id: flashSeq++ }
-  clearTimeout(flashTimer)
-  flashTimer = setTimeout(() => { flash.value = null }, 2000)
-}
-
 function noteApplyChars(chars) {
   noteActivity()
   for (const ch of chars) {
@@ -144,11 +130,9 @@ function noteApplyChars(chars) {
     }
     playKey(settings.sound, ok)
     pos.value++
-    if (ok && /[\s\n]/.test(ch)) checkWordMeaning(pos.value - 1)
   }
   // 循环：到达末尾
   if (pos.value >= fullTarget.value.length) {
-    checkWordMeaning(pos.value)
     if (props.loop && props.durationSec > 0) {
       loops.value++
       fullTarget.value += '\n' + baseText.value
@@ -339,6 +323,8 @@ const pinyinHints = computed(() => {
     </div>
     <div v-if="paused" class="paused-note" role="status">练习已暂停，任务截止时间不变</div>
 
+    <EnglishHint v-if="translateEnglish && !paused && hasEnglish"
+      :text="baseText" :position="pos - windowStart" :meanings="meanings" />
     <!-- 包装层：ghost-input 放在 textarea-wrap 的外部同级，防止 IME 触发内部滚动 -->
     <div v-show="!paused" class="textarea-outer">
       <div ref="textBox" class="textarea-wrap" :style="{ fontSize: settings.fontPx + 'px', fontFamily: settings.fontFamily, lineHeight: settings.lineHeight, ...(kbVisible && showKeyboard && !isZh ? { maxHeight: '26vh', minHeight: '80px', paddingBottom: '120px' } : {}) }">
@@ -352,12 +338,6 @@ const pinyinHints = computed(() => {
         @keydown="onKeydown" @input="onInput" @compositionstart="onCompStart" @compositionend="onCompEnd"
         @focus="focused = true" @blur="focused = false" />
     </div>
-    <Transition name="meaning">
-      <div v-if="flash && !paused" :key="flash.id" class="meaning-flash">
-        <span class="mf-word">{{ flash.word }}</span><span class="mf-sep">·</span><span class="mf-meaning">{{ flash.meaning }}</span>
-      </div>
-    </Transition>
-
     <!-- 中文：拼音提示条居中，含学生本地开关 -->
     <template v-if="!paused && showKeyboard && isZh">
       <div v-if="localPinyinVisible && pinyinHints.length" class="py-bar">
@@ -421,18 +401,6 @@ const pinyinHints = computed(() => {
   font-size: 16px; font-weight: 600; pointer-events: none; z-index: 2; }
 .ime-buffer { position: absolute; bottom: -34px; left: 12px; padding: 2px 10px; border-radius: 6px;
   background: var(--kp-primary, #4F46E5); color: #fff; font-size: 14px; }
-.meaning-flash { position: sticky; bottom: 8px; margin: 10px auto 0; width: fit-content;
-  padding: 6px 18px; border-radius: 20px; font-size: 18px;
-  background: linear-gradient(90deg, var(--kp-primary, #4F46E5), var(--kp-secondary, #7C3AED));
-  color: #fff; box-shadow: 0 6px 18px rgba(79,70,229,.35); }
-.mf-word { font-weight: 800; font-family: 'JetBrains Mono', monospace; }
-.mf-sep { margin: 0 8px; opacity: .6; }
-.mf-meaning { font-weight: 600; }
-.meaning-enter-active { animation: mfpop .3s; }
-.meaning-leave-active { transition: opacity .4s; }
-.meaning-leave-to { opacity: 0; }
-@keyframes mfpop { 0% { transform: translateY(12px) scale(.7); opacity: 0; } 100% { transform: none; opacity: 1; } }
-
 /* 拼音提示条（中文模式，居中） */
 .py-bar {
   display: flex;

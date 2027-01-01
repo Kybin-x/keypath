@@ -1,3 +1,4 @@
+import PearlDive from '../src/views/games/PearlDive.vue'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick } from 'vue'
@@ -97,4 +98,28 @@ it('复练按错误次数选择前五个可见字符并保留中文标点', () =
   expect(keys).toEqual(['错','，','3','a','字'])
   expect(reviewDrill(keys).gen()).toMatch(/^错错错错 ，，，， 3333 aaaa 字字字字/)
   expect(reviewDrill(['学','习']).gen()).not.toContain(' ')
+})
+it('寻珠必须实际拼写，提示和错误扣分，通关只保存一次并列出复习词', async () => {
+  wrapper = mount(PearlDive)
+  await click('开始潜水')
+  const input = wrapper.get('input')
+  expect(wrapper.text()).toContain('猫')
+  expect(wrapper.get('.letters').text()).toBe('c')
+  expect(input.element.dispatchEvent(new Event('paste', { cancelable: true }))).toBe(false)
+  await click('提示')
+  expect(wrapper.get('.letters').text()).toBe('ca')
+  await input.setValue('x')
+  for (let i = 0; i < 8; i++) {
+    await input.setValue('cat')
+    await input.setValue('cat')
+    await vi.advanceTimersByTimeAsync(900)
+  }
+  expect(wrapper.get('.review').text()).toContain('cat')
+  expect(save).toHaveBeenCalledTimes(1)
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({
+    game: 'reef', lang:'en', result: expect.objectContaining({ errors:1, accuracy:96, score:194 }),
+  }))
+  await click('再来一局')
+  expect(wrapper.text()).toContain('珍珠 0 / 8')
+  expect(wrapper.text()).toContain('得分 0')
 })

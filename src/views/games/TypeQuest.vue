@@ -90,7 +90,7 @@ const ending = computed(() => story.value[story.value.length - 1])
 </script>
 
 <template>
-  <GameShell title="🐍 文字冒险 TypeQuest" :score="score" :state="state" @restart="start">
+  <GameShell game="quest" title="文字冒险 TypeQuest" :score="score" :state="state" @restart="start">
     <template #setup>
       <n-space vertical align="center">
         <p style="opacity:.6">通过打字推进故事，你的速度和准确率决定故事走向与结局！</p>
@@ -102,7 +102,7 @@ const ending = computed(() => story.value[story.value.length - 1])
     <div class="quest">
       <n-card v-for="(s, i) in story" :key="i" size="small" class="story-card">{{ s }}</n-card>
       <div v-if="chapter && !chapter.end" class="typing-zone">
-        <p class="prompt">⌨️ 打出下面的文字继续冒险：</p>
+        <p class="prompt"><img src="/art/icons/quest.webp" alt="" width="46"> 打出下面的文字继续冒险</p>
         <TypingEngine :key="engineKey" :text="chapter.typing" :duration-sec="0" :loop="false" :show-keyboard="false" @finish="onSegmentDone" />
       </div>
     </div>
@@ -113,5 +113,5 @@ const ending = computed(() => story.value[story.value.length - 1])
 .quest { max-width: 720px; margin: 0 auto; }
 .story-card { margin-bottom: 10px; font-size: 15px; line-height: 1.7; animation: fadein .5s; }
 @keyframes fadein { from { opacity: 0; transform: translateY(8px); } }
-.prompt { font-weight: 600; }
+.prompt { display:flex; gap:8px; align-items:center; font-weight: 600; }
 </style>
