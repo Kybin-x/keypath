@@ -1,5 +1,7 @@
 <script setup>
-import { preferRecord } from '../lib/taskGrade'
+import { serverClock } from '../lib/taskTime'
+import { speedOf, speedUnit } from '../lib/ranking'
+import { compareGrade, preferRecord } from '../lib/taskGrade'
 // 任务实时大屏：全班学生卡片实时显示打字数据，名次随速度自动重排（FLIP 动画）
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -15,7 +17,8 @@ const taskId = route.params.id
 const loading = ref(true)
 const task = ref(null)
 const textLen = ref(0)
-const board = ref(null)
+const expired = computed(() => task.value && (task.value.status !== 'open' || now.value >= Date.parse(task.value.deadline)))
+const lang = computed(() => task.value?.texts?.lang)
 const now = ref(Date.now())
 // sid -> { name, avatar, cpm, wpm, accuracy, errors, chars, done, lastTs, started }
 const students = ref({})
@@ -27,7 +30,11 @@ let clock = null
 
 onMounted(async () => {
   try {
-    const { data: t } = await supabase.from('tasks').select('*, texts(title, content)').eq('id', taskId).single()
+    const [{ data:t }, time] = await Promise.all([
+      supabase.from('tasks').select('*, texts(title, content, lang)').eq('id', taskId).single(),
+      serverClock().catch(() => Date.now),
+    ])
+    now.value = time()
     task.value = t
     textLen.value = t?.texts?.content?.length || 0
 
@@ -50,14 +57,14 @@ onMounted(async () => {
 
     await refreshProgress()
     if (!disposed) poll = setInterval(() => { refreshProgress().catch(() => {}) }, 2000)
-    if (!disposed) clock = setInterval(() => { now.value = Date.now() }, 1500)
+    if (!disposed) clock = setInterval(() => { now.value = time() }, 1500)
   } finally { loading.value = false }
 })
 
 function showResult(s, r) {
   if (preferRecord(r, s.record, task.value.score_rule)) s.record = r
   const chosen = s.record
-  Object.assign(s, { cpm: Math.round(chosen.cpm), wpm: Math.round(chosen.wpm),
+  Object.assign(s, { cpm: Number(chosen.cpm), wpm: Number(chosen.wpm),
     accuracy: Number(chosen.accuracy), errors: chosen.errors, score: chosen.score,
     incomplete: chosen.completed === false, done: chosen.completed !== false,
     started: true, typing: false, paused: false })
@@ -79,7 +86,7 @@ async function refreshProgress() {
         continue
       }
       Object.assign(s, {
-        cpm: Math.round(p.cpm), wpm: Math.round(p.wpm), accuracy: p.accuracy,
+        cpm: Number(p.cpm), wpm: Number(p.wpm), accuracy: p.accuracy,
         errors: p.errors, chars: p.chars, incomplete: false, score: null,
         lastTs: new Date(row.updated_at).getTime(), started: true, typing: !p.done, paused: !!p.paused && !p.done,
       })
@@ -93,16 +100,16 @@ onBeforeUnmount(() => {
 })
 
 const sorted = computed(() => {
-  const expired = task.value && (task.value.status === 'closed' || now.value >= Date.parse(task.value.deadline))
   const arr = Object.entries(students.value).map(([sid, s]) => ({
     sid, ...s,
-    incomplete: s.incomplete || (expired && s.typing && !s.done),
-    ...(expired && s.typing && s.record ? { ...s.record, typing: false, incomplete: s.record.completed === false } : {}),
-    idle: s.typing && !s.paused && s.lastTs && Date.now() - s.lastTs > 8000,
+    incomplete: s.incomplete || (expired.value && s.typing && !s.done),
+    ...(expired.value && s.typing && s.record ? { ...s.record, typing: false, incomplete: s.record.completed === false } : {}),
+    idle: s.typing && !s.paused && s.lastTs && now.value - s.lastTs > 8000,
     pct: textLen.value ? Math.min(100, Math.round((s.chars || 0) / textLen.value * 100)) : 0,
   }))
-  // 已开始的按速度降序；未开始的排最后
-  arr.sort((a, b) => (Number(!!a.incomplete) - Number(!!b.incomplete)) || (b.started - a.started) || (b.cpm - a.cpm) || (b.accuracy - a.accuracy))
+  // 练习中按实时速度，结束后按计分成绩。未开始和未完成不授予名次。
+  arr.sort((a,b) => Number(!!a.incomplete) - Number(!!b.incomplete) || b.started - a.started
+    || (expired.value ? compareGrade(a,b) : speedOf(b,lang.value) - speedOf(a,lang.value) || b.accuracy - a.accuracy))
   return arr
 })
 const startedCount = computed(() => sorted.value.filter(s => s.started).length)
@@ -123,7 +130,7 @@ const medal = i => ['🥇', '🥈', '🥉'][i] || (i + 1)
         <div>
           <h1>📺 {{ task?.title || '任务实时大屏' }}</h1>
           <p class="sub">{{ task?.texts?.title }} ｜ {{ Math.round((task?.duration_sec || 0) / 60) }} 分钟 ｜
-            已参与 {{ startedCount }}/{{ sorted.length }} 人 · 已完成 {{ doneCount }} 人</p>
+            已参与 {{ startedCount }}/{{ sorted.length }} 人 · 已完成 {{ doneCount }} 人 · {{ expired ? '按任务成绩排名，未评分按速度' : '按实时速度排名' }}</p>
         </div>
         <div class="lb-actions">
           <n-button size="small" @click="fullscreen">⛶ 全屏</n-button>
@@ -139,7 +146,7 @@ const medal = i => ['🥇', '🥈', '🥉'][i] || (i + 1)
           <div class="c-rank">{{ s.started && !s.incomplete ? medal(i) : '—' }}</div>
           <img class="c-avatar" :src="avatarUrl(s.avatar, s.name)" :alt="s.name" />
           <div class="c-name">{{ s.name }}</div>
-          <div class="c-cpm"><b>{{ s.cpm || 0 }}</b><small>CPM</small></div>
+          <div class="c-cpm"><b>{{ speedOf(s,lang) || 0 }}</b><small>{{ speedUnit(lang) }}</small></div>
           <div class="c-status">
             <span v-if="s.incomplete" class="st orange">未完成</span>
             <span v-else-if="!s.started" class="st gray">未开始</span>
@@ -165,8 +172,8 @@ const medal = i => ['🥇', '🥈', '🥉'][i] || (i + 1)
 .live-board:fullscreen .lb-header h1 { font-size: 36px; }
 .sub { margin: 6px 0 0; opacity: .65; font-size: 14px; }
 .lb-actions { display: flex; gap: 8px; }
-.card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%,240px), 1fr)); gap: 12px; }
-.live-board:fullscreen .card-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%,280px), 1fr)); gap: 16px; }
+.card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%,295px), 1fr)); gap: 12px; }
+.live-board:fullscreen .card-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%,325px), 1fr)); gap: 16px; }
 
 /* 卡片用 grid 布局：rank | avatar | name+status | cpm+acc */
 .stu-card {
@@ -192,8 +199,8 @@ const medal = i => ['🥇', '🥈', '🥉'][i] || (i + 1)
 .c-name { grid-column: 3; grid-row: 1; font-weight: 700; font-size: 15px; line-height: 1.35;
   word-break: break-all; align-self: end; }
 .c-cpm { grid-column: 4; grid-row: 1; text-align: right; align-self: end; font-variant-numeric: tabular-nums; }
-.c-cpm b { font-size: 26px; color: #fde047; }
-.live-board:fullscreen .c-cpm b { font-size: 34px; }
+.c-cpm b { font-size: 22px; color: #fde047; }
+.live-board:fullscreen .c-cpm b { font-size: 28px; }
 .c-cpm small { opacity: .55; margin-left: 2px; font-size: 11px; }
 .c-status { grid-column: 3; grid-row: 2; font-size: 11px; padding-bottom: 10px; align-self: start; }
 .c-acc { grid-column: 4; grid-row: 2; font-size: 14px; font-variant-numeric: tabular-nums;

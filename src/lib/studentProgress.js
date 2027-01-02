@@ -1,3 +1,4 @@
+import { compareRun, eligible, speedOf } from './ranking'
 import { localDay } from './records'
 
 // 按本地自然日比较最近两周，空白日期不计为 0 分。
@@ -20,9 +21,10 @@ export function studentProgress(logs, tasks, checkins, now) {
     const key = localDay(new Date(date))
     if (key === today && (task || r.cpm > 0 || r.score > 0)) todayCount++
     if (!task && r.kind !== 'practice') return
-    const speed = Number(r.lang === 'en' ? r.wpm : r.cpm)
-    if (['zh','en'].includes(r.lang) && speed > (best[r.lang]?.speed || 0)) {
-      best[r.lang] = { speed, accuracy: Number(r.accuracy), date:key }
+    const entry = { speed:speedOf(r), accuracy:Number(r.accuracy), date:key, time:new Date(date).getTime() }
+    if (!Number.isFinite(entry.time) || entry.time > Number(now) || r.cpm > 600 || r.ended_paused) return
+    if (['zh','en'].includes(r.lang) && eligible(r) && (!best[r.lang] || compareRun(entry,best[r.lang]) < 0)) {
+      best[r.lang] = entry
     }
     const d = dates.get(key)
     if (!d) return

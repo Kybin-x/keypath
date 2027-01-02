@@ -1,4 +1,6 @@
 <script setup>
+import { eligible, speedLabel, speedOf, speedUnit } from '../lib/ranking'
+import { fetchAllRows } from '../lib/pagination'
 import AchievementBadge from '../components/AchievementBadge.vue'
 import { useRoute } from 'vue-router'
 import SiteIcon from '../components/SiteIcon.vue'
@@ -41,19 +43,21 @@ onMounted(async () => {
   try {
     const uid = user.user.id
     const [t, l, a, m, c, me] = await Promise.all([
-      supabase.from('task_records').select('*, tasks(title)').eq('student_id', uid).order('submitted_at'),
-      supabase.from('practice_logs').select('*').eq('user_id', uid).order('created_at'),
+      fetchAllRows(() => supabase.from('task_records').select('*, tasks(title)').eq('student_id', uid).order('submitted_at').order('id')),
+      fetchAllRows(() => supabase.from('practice_logs').select('*').eq('user_id', uid).order('created_at').order('id')),
       supabase.from('achievements').select('*').order('sort'),
       supabase.from('user_achievements').select('*').eq('user_id', uid),
       supabase.from('checkins').select('*').eq('user_id', uid),
       supabase.from('users').select('created_at').eq('id', uid).maybeSingle(),
     ])
-    taskRecs.value = t.data || []
-    logs.value = l.data || []
+    taskRecs.value = t
+    logs.value = l
     achievements.value = a.data || []
     myAch.value = m.data || []
     checkins.value = c.data || []
     accountStart.value = me.data?.created_at || null
+  } catch {
+    message.error('成绩加载失败，请刷新后重试')
   } finally {
     loading.value = false
     nextTick(renderTrend)
@@ -61,16 +65,17 @@ onMounted(async () => {
 })
 
 // ---- 成绩趋势（CPM / 准确率 双轴），可按语言筛选 ----
-const langView = ref('all')
+const langView = ref('zh')
+const unit = computed(() => speedUnit(langView.value))
 const LANG_VIEWS = [
-  { label: '全部', value: 'all' }, { label: '中文', value: 'zh' },
+  { label: '全部 CPM', value: 'all' }, { label: '中文', value: 'zh' },
   { label: '英文', value: 'en' }, { label: '数字符号', value: 'num' },
 ]
 const matchLang = r => langView.value === 'all' || r.lang === langView.value
 const trendData = computed(() => {
   const rows = [
-    ...taskRecs.value.filter(r => r.completed !== false && matchLang(r)).map(r => ({ d: r.submitted_at, cpm: Number(r.cpm), acc: Number(r.accuracy), tag: '任务' })),
-    ...logs.value.filter(r => r.kind === 'practice' && matchLang(r)).map(r => ({ d: r.created_at, cpm: Number(r.cpm), acc: Number(r.accuracy), tag: '练习' })),
+    ...taskRecs.value.filter(r => eligible(r) && matchLang(r)).map(r => ({ d: r.submitted_at, speed: speedOf(r,langView.value), acc: Number(r.accuracy), tag: '任务' })),
+    ...logs.value.filter(r => eligible(r) && matchLang(r)).map(r => ({ d: r.created_at, speed: speedOf(r,langView.value), acc: Number(r.accuracy), tag: '练习' })),
   ].sort((a, b) => new Date(a.d) - new Date(b.d))
   return rows.slice(-60)
 })
@@ -83,15 +88,15 @@ function renderTrend() {
   }
   trendChart.setOption({
     tooltip: { trigger: 'axis' },
-    legend: { data: ['CPM', '准确率'] },
+    legend: { data: [unit.value, '准确率'] },
     grid: { left: 38, right: 38, top: 60, bottom: 30 },
     xAxis: { type: 'category', data: trendData.value.map(r => new Date(r.d).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })) },
     yAxis: [
-      { type: 'value', name: 'CPM' },
+      { type: 'value', name: unit.value },
       { type: 'value', name: '准确率%', min: 0, max: 100 },
     ],
     series: [
-      { name: 'CPM', type: 'line', smooth: true, data: trendData.value.map(r => Math.round(r.cpm)), itemStyle: { color: settings.themeDef.primary } },
+      { name: unit.value, type: 'line', smooth: true, data: trendData.value.map(r => r.speed), itemStyle: { color: settings.themeDef.primary } },
       { name: '准确率', type: 'line', smooth: true, yAxisIndex: 1, data: trendData.value.map(r => r.acc), itemStyle: { color: '#10b981' } },
     ],
   })
@@ -109,13 +114,12 @@ watch(trendEl, el => {
 onBeforeUnmount(() => { resizeTrend.disconnect(); trendChart?.dispose() })
 
 const bestStats = computed(() => {
-  const practice = logs.value.filter(l => l.kind === 'practice' && matchLang(l))
-  const all = [...practice, ...taskRecs.value.filter(r => r.completed !== false && matchLang(r))]
+  const practice = logs.value.filter(l => eligible(l) && matchLang(l))
+  const all = [...practice, ...taskRecs.value.filter(r => eligible(r) && matchLang(r))]
   return {
-    bestCpm: Math.round(Math.max(0, ...all.map(r => Number(r.cpm)))),
-    bestWpm: Math.round(Math.max(0, ...all.map(r => Number(r.wpm || 0)))),
-    bestAcc: all.length ? Math.max(0, ...all.map(r => Number(r.accuracy))).toFixed(1) : '0',
-    total: practice.length + taskRecs.value.filter(r => r.completed !== false && matchLang(r)).length,
+    speed: all.reduce((max,r) => Math.max(max,speedOf(r,langView.value)),0),
+    bestAcc: all.reduce((max,r) => Math.max(max,Number(r.accuracy)),0),
+    total: all.length,
     games: logs.value.filter(l => l.kind === 'game').length,
   }
 })
@@ -303,16 +307,16 @@ function fmtSec(s) { return s >= 3600 ? `${(s / 3600).toFixed(1)}h` : `${Math.ro
             <n-radio-group v-model:value="langView" size="small">
               <n-radio-button v-for="v in LANG_VIEWS" :key="v.value" :value="v.value">{{ v.label }}</n-radio-button>
             </n-radio-group>
-            <span style="opacity:.5;font-size:12px">中文看 CPM（字/分），英文看 WPM（词/分）</span>
+            <span style="opacity:.5;font-size:12px">中文按字符计速，英文每 5 个字符计 1 词。仅统计有效练习满 10 秒的自由练习和已完成任务。</span>
           </n-space>
           <n-grid :cols="4" :x-gap="12" :y-gap="12" item-responsive responsive="screen" style="margin-bottom: 16px">
-            <n-gi span="2 m:1"><n-card size="small"><n-statistic label="最佳速度" :value="langView === 'en' ? bestStats.bestWpm : bestStats.bestCpm"><template #suffix>{{ langView === 'en' ? 'WPM' : 'CPM' }}</template></n-statistic></n-card></n-gi>
+            <n-gi span="2 m:1"><n-card size="small"><n-statistic label="最佳速度" :value="bestStats.speed"><template #suffix>{{ unit }}</template></n-statistic></n-card></n-gi>
             <n-gi span="2 m:1"><n-card size="small"><n-statistic label="最佳准确率" :value="bestStats.bestAcc"><template #suffix>%</template></n-statistic></n-card></n-gi>
-            <n-gi span="2 m:1"><n-card size="small"><n-statistic label="练习次数" :value="bestStats.total" /></n-card></n-gi>
+            <n-gi span="2 m:1"><n-card size="small"><n-statistic label="有效次数" :value="bestStats.total" /></n-card></n-gi>
             <n-gi span="2 m:1"><n-card size="small"><n-statistic label="游戏局数" :value="bestStats.games" /></n-card></n-gi>
           </n-grid>
 
-          <n-card title="成绩变化趋势（CPM / 准确率）" size="small" style="margin-bottom: 16px">
+          <n-card :title="`成绩变化趋势（${unit} / 准确率）`" size="small" style="margin-bottom: 16px">
             <div v-if="trendData.length" ref="trendEl" style="height: 320px"></div>
             <n-empty v-else description="还没有练习记录" />
           </n-card>
@@ -321,7 +325,7 @@ function fmtSec(s) { return s >= 3600 ? `${(s / 3600).toFixed(1)}h` : `${Math.ro
             <n-empty v-if="!taskRecs.length" description="还没有任务成绩" />
             <div v-for="r in [...taskRecs].reverse().slice(0, 20)" :key="r.id" class="rec-row">
               <span class="rec-title">{{ r.tasks?.title || '任务' }}</span>
-              <span>{{ gradeLabel(r) }}</span><span>{{ Math.round(r.cpm) }} CPM</span>
+              <span>{{ gradeLabel(r) }}</span><span>{{ speedLabel(r) }}</span>
               <span>{{ r.accuracy }}%</span>
               <span class="rec-date">{{ new Date(r.submitted_at).toLocaleString('zh-CN') }}</span>
             </div>

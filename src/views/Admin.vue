@@ -1,4 +1,5 @@
 <script setup>
+import { eligible, speedLabel, targetLabel } from '../lib/ranking'
 import AdminToolbar from '../components/admin/AdminToolbar.vue'
 import TeacherAccounts from '../components/admin/TeacherAccounts.vue'
 import { readAssignments, syncAssignments } from '../lib/taskAssignments'
@@ -56,7 +57,7 @@ async function loadAll() {
     ['任务成绩', records, () => fetchAllRows(() => supabase.from('task_records').select('*').order('submitted_at').order('id'))],
     ['今日打卡', checkinsToday, () => fetchAllRows(() => supabase.from('checkins').select('user_id').eq('day', today).order('user_id'))],
     ['成就', achievements, () => supabase.from('achievements').select('*').order('sort')],
-    ['练习记录', logs, () => supabase.from('practice_logs').select('user_id, kind, cpm, accuracy, created_at').eq('kind', 'practice').limit(5000)],
+    ['练习记录', logs, () => fetchAllRows(() => supabase.from('practice_logs').select('user_id,kind,cpm,accuracy,errors,duration_sec,created_at').eq('kind','practice').order('created_at').order('id'))],
   ]
   // 每项独立提交，分页读取只有整项成功才替换旧数据。
   await Promise.all(requests.map(async ([label, target, read]) => {
@@ -116,7 +117,7 @@ const classOptions = computed(() => classes.value.map(c => ({ label: c.name, val
 
 // ---- 班级总览 ----
 const checked = computed(() => new Set(checkinsToday.value.map(x => x.user_id)))
-const classStats = computed(() => summarizeClasses(classes.value, students.value, records.value, logs.value, checked.value))
+const classStats = computed(() => summarizeClasses(classes.value, students.value, records.value.filter(eligible), logs.value.filter(eligible), checked.value))
 const classSearch = ref('')
 const classSort = ref('name')
 const sortOptions = [
@@ -191,10 +192,10 @@ const stuDetailData = computed(() => {
   if (!viewStu.value) return []
   const sid = viewStu.value.id
   const practiceLogs = logs.value
-    .filter(l => l.user_id === sid)
+    .filter(l => l.user_id === sid && eligible(l))
     .map(l => ({ date: l.created_at, cpm: Number(l.cpm), accuracy: Number(l.accuracy) }))
   const taskLogs = records.value
-    .filter(r => r.completed !== false && r.student_id === sid)
+    .filter(r => eligible(r) && r.student_id === sid)
     .map(r => ({ date: r.submitted_at, cpm: Number(r.cpm), accuracy: Number(r.accuracy) }))
   return [...practiceLogs, ...taskLogs].sort((a, b) => new Date(a.date) - new Date(b.date))
 })
@@ -217,7 +218,7 @@ function renderStuChart() {
       { type: 'value', name: '准确率%', min: 0, max: 100 },
     ],
     series: [
-      { name: 'CPM', type: 'line', smooth: true, data: data.map(r => Math.round(r.cpm)) },
+      { name: 'CPM', type: 'line', smooth: true, data: data.map(r => r.cpm) },
       { name: '准确率%', type: 'line', smooth: true, yAxisIndex: 1, data: data.map(r => r.accuracy), itemStyle: { color: '#10b981' } },
     ],
   })
@@ -360,6 +361,7 @@ const SOURCE_OPTS = [{ label: '内置', value: 'builtin' }, { label: '教师', v
 
 // ---- 任务发布的文稿选择：分类筛选 + 输入搜索 ----
 const taskTextCat = ref(null)
+const textLang = computed(() => new Map(texts.value.map(t => [t.id,t.lang])))
 const taskTextOptions = computed(() => visibleTexts.value
   .filter(t => !taskTextCat.value || (taskTextCat.value === '__none__' ? !t.category : t.category === taskTextCat.value))
   .map(t => ({
@@ -656,7 +658,7 @@ async function bulkExportCsv() {
     const key = `${r.task_id}-${r.student_id}`
     counter[key] = (counter[key] || 0) + 1
     rows.push([r.task?.title || '', r.stu?.student_no || '', r.stu?.name || '', classMap.value[r.stu?.class_id] || '', r.completed === false ? '未完成' : '已完成', r.score ?? '', r.target_cpm ?? '', r.total_sec,
-      Math.round(r.cpm), Math.round(r.wpm), r.accuracy, r.duration_sec, r.errors, counter[key],
+      r.cpm, r.wpm, r.accuracy, r.duration_sec, r.errors, counter[key],
       new Date(r.submitted_at).toLocaleString('zh-CN')])
   }
   const csv = '﻿' + rows.map(r => r.join(',')).join('\n')
@@ -701,7 +703,7 @@ const taskDetailRecs = computed(() => {
 function exportCsv() {
   const rows = [['学号', '姓名', '班级', '完成状态', '得分', '满分CPM', '练习计时s', 'CPM', 'WPM', '准确率%', '活跃用时s', '错误数', '提交时间']]
   for (const r of taskDetailRecs.value) {
-    rows.push([r.stu?.student_no, r.stu?.name, classMap.value[r.stu?.class_id] || '', r.completed === false ? '未完成' : '已完成', r.score ?? '', r.target_cpm ?? '', r.total_sec, Math.round(r.cpm), Math.round(r.wpm), r.accuracy, r.duration_sec, r.errors, new Date(r.submitted_at).toLocaleString('zh-CN')])
+    rows.push([r.stu?.student_no, r.stu?.name, classMap.value[r.stu?.class_id] || '', r.completed === false ? '未完成' : '已完成', r.score ?? '', r.target_cpm ?? '', r.total_sec, r.cpm, r.wpm, r.accuracy, r.duration_sec, r.errors, new Date(r.submitted_at).toLocaleString('zh-CN')])
   }
   const csv = '﻿' + rows.map(r => r.join(',')).join('\n')
   const a = document.createElement('a')
@@ -719,7 +721,7 @@ function exportAllCsv() {
   for (const r of allRecs) {
     const sid = r.student_id
     counter[sid] = (counter[sid] || 0) + 1
-    rows.push([r.stu?.student_no, r.stu?.name, classMap.value[r.stu?.class_id] || '', r.completed === false ? '未完成' : '已完成', r.score ?? '', r.target_cpm ?? '', r.total_sec, Math.round(r.cpm), Math.round(r.wpm), r.accuracy, r.duration_sec, r.errors, counter[sid], new Date(r.submitted_at).toLocaleString('zh-CN')])
+    rows.push([r.stu?.student_no, r.stu?.name, classMap.value[r.stu?.class_id] || '', r.completed === false ? '未完成' : '已完成', r.score ?? '', r.target_cpm ?? '', r.total_sec, r.cpm, r.wpm, r.accuracy, r.duration_sec, r.errors, counter[sid], new Date(r.submitted_at).toLocaleString('zh-CN')])
   }
   const csv = '﻿' + rows.map(r => r.join(',')).join('\n')
   const a = document.createElement('a')
@@ -740,7 +742,7 @@ async function exportTaskAllCsv(task) {
   for (const r of allRecs) {
     const sid = r.student_id
     counter[sid] = (counter[sid] || 0) + 1
-    rows.push([r.stu?.student_no, r.stu?.name, classMap.value[r.stu?.class_id] || '', r.completed === false ? '未完成' : '已完成', r.score ?? '', r.target_cpm ?? '', r.total_sec, Math.round(r.cpm), Math.round(r.wpm), r.accuracy, r.duration_sec, r.errors, counter[sid], new Date(r.submitted_at).toLocaleString('zh-CN')])
+    rows.push([r.stu?.student_no, r.stu?.name, classMap.value[r.stu?.class_id] || '', r.completed === false ? '未完成' : '已完成', r.score ?? '', r.target_cpm ?? '', r.total_sec, r.cpm, r.wpm, r.accuracy, r.duration_sec, r.errors, counter[sid], new Date(r.submitted_at).toLocaleString('zh-CN')])
   }
   const csv = '﻿' + rows.map(r => r.join(',')).join('\n')
   const a = document.createElement('a')
@@ -925,7 +927,7 @@ function taskTag(t) { return STATUS_TAG[taskStatus(t)] }
             <div v-else>
               <div style="font-size:13px;opacity:.55;margin-bottom:10px">
                 共 {{ stuDetailData.length }} 次记录 ·
-                最高 {{ Math.max(...stuDetailData.map(r => r.cpm)).toFixed(0) }} CPM ·
+                最高 {{ Math.max(...stuDetailData.map(r => r.cpm)) }} CPM ·
                 最近准确率 {{ stuDetailData[stuDetailData.length - 1]?.accuracy }}%
               </div>
               <div ref="stuChartEl" style="width:100%;height:300px" />
@@ -1052,7 +1054,7 @@ function taskTag(t) { return STATUS_TAG[taskStatus(t)] }
                 </div>
                 <div class="task-settings">
                   <span v-for="id in taskClassMap[t.id]" :key="id">{{ classMap[id] }}</span>
-                  <span>{{ Math.round(t.duration_sec / 60) }} 分钟</span><span>满分 {{ t.target_cpm ?? 60 }} CPM</span>
+                  <span>{{ Math.round(t.duration_sec / 60) }} 分钟</span><span>满分 {{ targetLabel(t.target_cpm ?? 60,textLang.get(t.text_id)) }}</span>
                   <span>{{ t.allow_pause ? '允许暂停' : '不可暂停' }}</span>
                   <span>{{ !t.allow_retry ? '仅一次' : t.score_rule === 'best' ? '取最高分' : '取最后一次' }}</span>
                 </div>
@@ -1088,12 +1090,12 @@ function taskTag(t) { return STATUS_TAG[taskStatus(t)] }
             <p v-else-if="detailError" role="alert">{{ detailError }}，请点击刷新成绩重试。</p>
             <n-empty v-else-if="!taskDetailRecs.length" description="还没有学生提交" />
             <div v-else class="table-scroll"><n-table size="small">
-              <thead><tr><th>#</th><th>学号</th><th>姓名</th><th>班级</th><th>成绩</th><th>CPM</th><th>准确率</th><th>用时</th><th>错误</th><th>提交时间</th></tr></thead>
+              <thead><tr><th>#</th><th>学号</th><th>姓名</th><th>班级</th><th>成绩</th><th>速度</th><th>准确率</th><th>用时</th><th>错误</th><th>提交时间</th></tr></thead>
               <tbody>
                 <tr v-for="(r, i) in taskDetailRecs" :key="r.id">
                   <td>{{ r.completed === false ? '—' : i + 1 }}</td><td>{{ r.stu?.student_no }}</td><td>{{ r.stu?.name }}</td>
                   <td>{{ classMap[r.stu?.class_id] }}</td>
-                  <td><b>{{ gradeLabel(r) }}</b></td><td><b>{{ Math.round(r.cpm) }}</b></td><td>{{ r.accuracy }}%</td>
+                  <td><b>{{ gradeLabel(r) }}</b></td><td><b>{{ speedLabel(r) }}</b></td><td>{{ r.accuracy }}%</td>
                   <td>{{ r.total_sec }}s</td><td>{{ r.errors }}</td>
                   <td style="font-size:12px">{{ new Date(r.submitted_at).toLocaleString('zh-CN') }}</td>
                 </tr>
@@ -1118,6 +1120,7 @@ function taskTag(t) { return STATUS_TAG[taskStatus(t)] }
               <n-space align="center">
                 <span>满分速度</span>
                 <n-input-number v-model:value="taskForm.target_cpm" :min="1" :max="600" :precision="0" style="width:140px"><template #suffix>CPM</template></n-input-number>
+                <span v-if="textLang.get(taskForm.text_id)==='en' && taskForm.target_cpm">= {{ taskForm.target_cpm / 5 }} WPM</span>
                 <span style="font-size:12px;opacity:.7">速度达标比例（最高 100%）× 准确率 × 100，未练满时长不计分</span>
               </n-space>
               <n-space align="center">

@@ -1,4 +1,5 @@
 <script setup>
+import { speedLabel, targetLabel } from '../lib/ranking'
 // 任务执行页：文稿预览 → 计时练习 → 提交成绩 + 对比；练习中通过授权接口更新教师大屏
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -152,7 +153,7 @@ async function startAttempt() {
   } catch (e) { message.error(e.message); return }
   finally { starting.value = false }
   attemptLang = text.value?.lang || ''
-  comparison.value = lastRec.value && lastRec.value.completed !== false ? { cpm: Number(lastRec.value.cpm), accuracy: Number(lastRec.value.accuracy) } : null
+  comparison.value = lastRec.value && lastRec.value.completed !== false ? { cpm: Number(lastRec.value.cpm), wpm: Number(lastRec.value.wpm), accuracy: Number(lastRec.value.accuracy) } : null
   result.value = null; unlocked.value = []; saveStatus.value = ''; saveError.value = ''
   phase.value = 'typing'
 }
@@ -194,7 +195,7 @@ async function submitResult() {
           <h2 class="kp-task-title"><img src="/brand/tasks.webp" alt="" width="42">{{ task.title }}</h2>
           <n-space style="margin-bottom: 12px">
             <n-tag round type="info">时长 {{ Math.round(task.duration_sec / 60) }} 分钟</n-tag>
-            <n-tag round>满分 {{ task.target_cpm }} CPM · 准确率 100%</n-tag>
+            <n-tag round>满分 {{ targetLabel(task.target_cpm,text?.lang) }} · 准确率 100%</n-tag>
             <n-tag round>{{ task.allow_pause ? '允许暂停，截止时间不变' : '不可暂停' }}</n-tag>
             <n-tag round>开始 {{ new Date(task.start_at).toLocaleString('zh-CN') }}</n-tag>
             <n-tag round type="warning">截止 {{ new Date(task.deadline).toLocaleString('zh-CN') }}</n-tag>
@@ -207,7 +208,7 @@ async function submitResult() {
             <div v-protect-copy class="task-passage" style="max-height: clamp(160px, 30vh, 360px); overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; line-height: 2; padding: 6px; font-size: 16px">{{ text.content }}</div>
           </n-card>
           <div v-if="lastRec" style="font-size: 14px; margin-bottom: 12px">
-            上次记录：{{ gradeLabel(lastRec) }} · <b>{{ Math.round(lastRec.cpm) }} CPM</b> · 准确率 {{ lastRec.accuracy }}%
+            上次记录：{{ gradeLabel(lastRec) }} · <b>{{ speedLabel(lastRec) }}</b> · 准确率 {{ lastRec.accuracy }}%
           </div>
           <n-space justify="center">
             <n-button type="primary" size="large" :loading="starting" :disabled="!text || !!blocked || !!loadError" @click="startAttempt">开始练习 ⏱</n-button>

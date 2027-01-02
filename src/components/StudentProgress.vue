@@ -20,11 +20,11 @@ async function load() {
   loading.value = true
   failed.value = false
   const id = props.uid
-  const metrics = 'lang,cpm,wpm,accuracy,duration_sec'
+  const metrics = 'lang,cpm,wpm,accuracy,errors,duration_sec'
   try {
     const [logs, tasks, days, defs, owned] = await Promise.all([
       fetchAllRows(() => supabase.from('practice_logs').select('kind,score,created_at,' + metrics).eq('user_id',id).order('created_at').order('id')),
-      fetchAllRows(() => supabase.from('task_records').select('completed,submitted_at,' + metrics).eq('student_id',id).eq('completed',true).order('submitted_at').order('id')),
+      fetchAllRows(() => supabase.from('task_records').select('completed,ended_paused,submitted_at,' + metrics).eq('student_id',id).eq('completed',true).order('submitted_at').order('id')),
       fetchAllRows(() => supabase.from('checkins').select('day').eq('user_id',id).order('day')),
       supabase.from('achievements').select('id,icon,title,description,hidden,threshold,rule_type').order('sort'),
       supabase.from('user_achievements').select('achievement_id,unlocked_at').eq('user_id',id),
@@ -46,12 +46,12 @@ onMounted(load)
         <div class="pair">
           <div v-for="lang in ['zh','en']" :key="lang" class="speed" :class="lang">
             {{ lang === 'zh' ? '中文' : '英文' }}
-            <div><strong>{{ stats.best[lang] ? Math.round(stats.best[lang].speed) : '—' }}</strong> {{ lang === 'zh' ? '字/分' : 'WPM' }}</div>
-            <small v-if="stats.best[lang]" :title="stats.best[lang].date">准确率 {{ stats.best[lang].accuracy.toFixed(1) }}%</small>
+            <div><strong>{{ stats.best[lang] ? stats.best[lang].speed : '—' }}</strong> {{ lang === 'zh' ? '字/分' : 'WPM' }}</div>
+            <small v-if="stats.best[lang]" :title="stats.best[lang].date">准确率 {{ stats.best[lang].accuracy }}%</small>
             <small v-else>等待首条记录</small>
           </div>
         </div>
-        <small>统计自由练习和已完成任务，游戏不计入速度纪录。</small>
+        <small>计入有效练习满 10 秒的自由练习和已完成任务。</small>
       </section>
       <section class="panel growth">
         <div class="heading"><b>近 7 天练习</b><strong>{{ time(stats.seconds) }}</strong></div>

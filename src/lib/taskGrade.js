@@ -4,6 +4,7 @@ export function compareGrade(a, b) {
     || Number(b.score ?? -1) - Number(a.score ?? -1)
     || Number(b.cpm) - Number(a.cpm)
     || Number(b.accuracy) - Number(a.accuracy)
+    || String(a.student_id ?? a.sid ?? '').localeCompare(String(b.student_id ?? b.sid ?? ''))
 }
 export function preferRecord(candidate, current, rule) {
   if (!current) return true

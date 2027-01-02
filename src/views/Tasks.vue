@@ -30,7 +30,7 @@ onMounted(async () => {
     const ts = await fetchAllRows(() => supabase.from('task_students').select('task_id').eq('student_id', uid).order('task_id'))
     const ids = (ts || []).map(t => t.task_id)
     if (ids.length) {
-      const { data } = await supabase.from('tasks').select('*, texts(title)').in('id', ids).neq('status', 'draft').order('deadline', { ascending: false })
+      const { data } = await supabase.from('tasks').select('*, texts(title,lang)').in('id', ids).neq('status', 'draft').order('deadline', { ascending: false })
       tasks.value = data || []
       myRecords.value = await fetchAllRows(() => supabase.from('task_records').select('*').eq('student_id', uid).in('task_id', ids).order('submitted_at').order('id'))
     }
@@ -91,6 +91,7 @@ const closed = computed(() => tasks.value.filter(t => taskState(t, now.value) ==
 
 <script>
 // 内联子组件：任务卡片列表
+import { speedLabel, targetLabel } from '../lib/ranking'
 import { gradeLabel, preferRecord } from '../lib/taskGrade'
 import { defineComponent, h } from 'vue'
 import { NCard as Card, NTag as Tag, NButton as Btn, NEmpty as Empty } from 'naive-ui'
@@ -109,7 +110,7 @@ const TaskList = defineComponent({
             h('div', [
               h('div', { style: 'font-weight:700;font-size:16px' }, [
                 t.title + ' ',
-                h(Tag, { size: 'tiny', round: true }, () => `${Math.round(t.duration_sec / 60)} 分钟 · 满分 ${t.target_cpm} CPM`),
+                h(Tag, { size: 'tiny', round: true }, () => `${Math.round(t.duration_sec / 60)} 分钟 · 满分 ${targetLabel(t.target_cpm,t.texts?.lang || best?.lang)}`),
               ]),
               h('div', { class: 'task-details' }, [
                 h('span', '文稿：' + (t.texts?.title || '—')),
@@ -118,7 +119,7 @@ const TaskList = defineComponent({
               ]),
               t.note ? h('div', { class: 'task-note' }, t.note) : null,
               best ? h('div', { style: 'font-size:14px;margin-top:6px;color:var(--kp-primary);font-weight:600' },
-                `任务成绩：${gradeLabel(best)} · ${Math.round(best.cpm)} CPM · ${best.accuracy}%`) : null,
+                `任务成绩：${gradeLabel(best)} · ${speedLabel(best)} · ${best.accuracy}%`) : null,
             ]),
             props.active && (t.allow_retry || n === 0)
               ? h(RouterLink, { to: `/tasks/${t.id}/run` }, () => h(Btn, { type: 'primary', size: 'small' }, () => n ? '再练一次' : '开始任务'))

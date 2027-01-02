@@ -2,6 +2,7 @@
 // 核心打字引擎：计时、对比、CPM/WPM/准确率统计、短文循环、键位错误记录
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { useSettingsStore } from '../stores/settings'
+import { round2 } from '../lib/ranking'
 import { playKey } from '../lib/sound'
 import EnglishHint from './EnglishHint.vue'
 import KeyboardView from './KeyboardView.vue'
@@ -41,6 +42,7 @@ const focused = ref(false)
 const paused = ref(false)
 let pausedAt = 0
 let timer = null
+let usedTransfer = false
 let lastKeyTs = 0
 let startTs = 0
 
@@ -50,6 +52,7 @@ const hasEnglish = computed(() => /[a-z]/i.test(baseText.value) && !/^(?=.*;)[as
 const fullTarget = ref('')
 
 function reset() {
+  usedTransfer = false
   paused.value = false; composing.value = false
   started.value = false; finished.value = false
   pos.value = 0; typedStates.value = []
@@ -110,6 +113,7 @@ function consume(chars) {
   if (paused.value || finished.value || !chars) return
   if (started.value && props.durationSec > 0 && Date.now() - startTs >= props.durationSec * 1000) return finish()
   startTimer()
+  elapsed.value = (Date.now() - startTs) / 1000
   noteApplyChars(chars)
   emit('progress', stats())
 }
@@ -172,8 +176,9 @@ function stripAutoPair(v) {
   return v
 }
 
+const isTransfer = e => /^(insertFromPaste|insertFromDrop)/.test(e.inputType || '')
 function isBlockedTransfer(e) {
-  return props.preventPaste && /^(insertFromPaste|insertFromDrop)/.test(e.inputType || '')
+  return props.preventPaste && isTransfer(e)
 }
 function onBeforeInput(e) {
   if (paused.value || isBlockedTransfer(e)) e.preventDefault()
@@ -184,6 +189,7 @@ function onTransfer(e) {
 
 function onInput(e) {
   if (paused.value || isBlockedTransfer(e)) { e.target.value = ''; return }
+  if (isTransfer(e) && e.target.value) usedTransfer = true
   if (composing.value) { compBuffer.value = e.target.value; return }
   const v = e.target.value
   if (v) consume(stripAutoPair(v))
@@ -205,12 +211,12 @@ function stats() {
   const minutes = active / 60
   const cpm = correctTotal.value / minutes
   const wpm = (correctTotal.value / 5) / minutes
-  // 错误累计计入准确率（退格修正不抹除错误记录）
+  // 按最终保留的输入计准确率，错误键位分析另存累计次数。
   const denom = correctTotal.value + errorsTotal.value
-  const accuracy = denom ? (correctTotal.value / denom) * 100 : 100
+  const accuracy = denom ? (correctTotal.value / denom) * 100 : 0
   return {
-    cpm: Math.round(cpm), wpm: Math.round(wpm),
-    accuracy: Math.round(accuracy * 10) / 10,
+    cpm: round2(cpm), wpm: round2(wpm),
+    accuracy: errorsTotal.value ? Math.min(99.99,round2(accuracy)) : round2(accuracy),
     errors: errorsTotal.value, correctChars: correctTotal.value, typedChars: typedTotal.value,
     durationSec: Math.round(elapsed.value * 10) / 10,
     activeSec: Math.round(activeSec.value * 10) / 10,
@@ -222,13 +228,15 @@ function finish() {
   if (finished.value) return
   finished.value = true
   clearInterval(timer)
-  if (started.value && !paused.value && props.durationSec > 0) {
+  if (started.value && !paused.value) {
     // 定时器轮询可能稍晚触发，按实际计时截止点结算，不把轮询延迟算入用时。
-    elapsed.value = Math.min(props.durationSec, (Date.now() - startTs) / 1000)
+    elapsed.value = Math.max(0,(Date.now() - startTs) / 1000)
+    if (props.durationSec > 0) elapsed.value = Math.min(props.durationSec,elapsed.value)
   }
   const result = stats()
-  if (props.durationSec > 0) result.durationSec = Math.floor(elapsed.value * 1000) / 1000
-  emit('finish', { ...result, endedPaused: paused.value })
+  result.durationSec = Math.floor(elapsed.value * 1000) / 1000
+  result.activeSec = Math.round(activeSec.value * 1000) / 1000
+  emit('finish', { ...result, usedTransfer, endedPaused: paused.value })
 }
 
 defineExpose({ reset, focus, finish, stats })

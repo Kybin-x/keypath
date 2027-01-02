@@ -127,3 +127,25 @@ it('键位练习不显示误导性的单词释义', async () => {
   await wrapper.setProps({ translateEnglish:false, text:'cat' })
   expect(wrapper.find('.english-hint').exists()).toBe(false)
 })
+
+it('不限时练习按最后输入的准确时间结算，CPM 与 WPM 保留两位小数', () => {
+  vi.useFakeTimers()
+  try {
+    const el = setup(false,'abc')
+    input(el,'a')
+    vi.advanceTimersByTime(1150)
+    input(el,'bc')
+    expect(wrapper.emitted('finish')[0][0]).toMatchObject({
+      durationSec:1.15, cpm:156.52, wpm:31.3, accuracy:100, usedTransfer:false,
+    })
+  } finally { vi.useRealTimers() }
+})
+it.each(['insertFromPaste','insertFromDrop'])('自由练习 %s 标记为非竞榜输入，再来一次清除标记', type => {
+  const el = setup(false,'abc')
+  input(el,'ab',type)
+  input(el,'c')
+  expect(wrapper.emitted('finish')[0][0].usedTransfer).toBe(true)
+  wrapper.vm.reset()
+  input(el,'abc')
+  expect(wrapper.emitted('finish')[1][0].usedTransfer).toBe(false)
+})

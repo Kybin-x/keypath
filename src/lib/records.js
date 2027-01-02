@@ -1,5 +1,6 @@
 // 成绩保存、打卡、成就解锁（登录后写库，访客仅本地）
 import { supabase, dbAvailable } from './supabase'
+import { eligible, speedOf } from './ranking'
 import { useUserStore } from '../stores/user'
 
 // 本地时区日期（避免 UTC 偏移导致凌晨打卡记到前一天）
@@ -13,13 +14,13 @@ const today = () => localDay()
 export async function saveLog({ kind = 'practice', game = '', textId = null, result, lang = '' }) {
   const u = useUserStore()
   const unlocked = []
-  if (!u.isLogin || !(await dbAvailable())) return { saved: false, unlocked }
+  if (result.usedTransfer || !u.isLogin || !(await dbAvailable())) return { saved: false, unlocked }
   const uid = u.user.id
   const row = {
     user_id: uid, kind, game, lang,
     text_id: textId && String(textId).length === 36 ? textId : null,
     cpm: result.cpm || 0, wpm: result.wpm || 0, accuracy: result.accuracy || 0,
-    score: result.score || 0, duration_sec: result.activeSec || result.durationSec || 0,
+    score: result.score || 0, duration_sec: kind === 'practice' ? (result.activeSec ?? result.durationSec ?? 0) : (result.activeSec || result.durationSec || 0),
     errors: result.errors || 0, error_keys: result.errorKeys || {},
   }
   const { error } = await supabase.from('practice_logs').insert(row)
@@ -30,7 +31,7 @@ export async function saveLog({ kind = 'practice', game = '', textId = null, res
     const { data: c } = await supabase.from('checkins').select('practice_sec').eq('user_id', uid).eq('day', today()).maybeSingle()
     await supabase.from('checkins').upsert({ user_id: uid, day: today(), practice_sec: (c?.practice_sec || 0) + row.duration_sec })
   }
-  try { unlocked.push(...await evaluateAchievements({ kind, result, lang })) }
+  try { unlocked.push(...await evaluateAchievements({ kind, result: { ...result,...row }, lang })) }
   catch { /* 练习日志已写入 */ }
   return { saved: true, unlocked }
 }
@@ -60,7 +61,7 @@ export async function saveTaskRecord(taskId, result, lang = '', { id = crypto.ra
   if (!data) throw new Error('未收到成绩保存确认，请重试提交')
   let unlocked = []
   if (data.completed === false) return { saved: true, record: data, unlocked }
-  try { unlocked = await evaluateAchievements({ kind: 'task', result, taskId, lang }) }
+  try { unlocked = await evaluateAchievements({ kind: 'task', result: { ...result,...data }, taskId, lang: data.lang || lang }) }
   catch { /* 附属成就服务失败不能把已经入库的成绩标记为失败 */ }
   return { saved: true, record: data, unlocked }
 }
@@ -95,6 +96,7 @@ export async function evaluateAchievements({ kind, result = {}, taskId = null, l
   const has = new Set((owned || []).map(o => o.achievement_id))
   const candidates = []
   const hour = new Date().getHours()
+  const ranked = ['practice','task'].includes(kind) && eligible(result)
 
   for (const a of all) {
     if (has.has(a.id)) continue
@@ -104,9 +106,9 @@ export async function evaluateAchievements({ kind, result = {}, taskId = null, l
       case 'first_practice': ok = kind === 'practice'; break
       case 'first_game': ok = kind === 'game'; break
       // 速度成就分轨：中文练习看 CPM（字/分），英文练习看 WPM（词/分）
-      case 'cpm': ok = lang === 'zh' && (result.cpm || 0) >= Number(a.threshold); break
-      case 'wpm': ok = lang === 'en' && (result.wpm || 0) >= Number(a.threshold); break
-      case 'accuracy': ok = ['practice', 'task'].includes(kind) && (result.accuracy || 0) >= Number(a.threshold); break
+      case 'cpm': ok = ranked && lang === 'zh' && speedOf(result,lang) >= Number(a.threshold); break
+      case 'wpm': ok = ranked && lang === 'en' && speedOf(result,lang) >= Number(a.threshold); break
+      case 'accuracy': ok = ranked && (result.accuracy || 0) >= Number(a.threshold); break
       case 'streak': ok = (await streakDays(uid)) >= Number(a.threshold); break
       case 'night': ok = !loginEvent && (hour >= 0 && hour < 5); break
       case 'slow_start': ok = kind === 'practice' && lang === 'zh' && (result.cpm || 0) > 0 && (result.cpm || 0) < Number(a.threshold); break

@@ -1,4 +1,5 @@
 <script setup>
+import { targetLabel } from '../lib/ranking'
 import AchievementBadge from './AchievementBadge.vue'
 // 成绩展示卡片 + 成就解锁提示
 import { computed } from 'vue'
@@ -19,8 +20,8 @@ defineEmits(['retry', 'close', 'resubmit'])
 const metrics = computed(() => props.record ?? props.result)
 const items = computed(() => [
   { label: '速度 CPM', val: metrics.value.cpm, diff: props.compare ? Number((metrics.value.cpm - props.compare.cpm).toFixed(2)) : null },
-  { label: '速度 WPM', val: metrics.value.wpm },
-  { label: '准确率', val: metrics.value.accuracy + '%', diff: props.compare ? Math.round((metrics.value.accuracy - props.compare.accuracy) * 10) / 10 : null },
+  { label: '速度 WPM', val: metrics.value.wpm, diff: props.compare?.wpm != null ? Number((metrics.value.wpm - props.compare.wpm).toFixed(2)) : null },
+  { label: '准确率', val: metrics.value.accuracy + '%', diff: props.compare ? Number((metrics.value.accuracy - props.compare.accuracy).toFixed(2)) : null },
   { label: '错误次数', val: props.result.errors },
   { label: '实际用时', val: props.result.activeSec + 's' },
   { label: '计时时长', val: props.result.durationSec + 's' },
@@ -33,7 +34,7 @@ const items = computed(() => [
     <div v-if="record?.completed === false" class="title">本次未完成，不计分</div>
     <div v-else class="title">本次成绩 {{ record?.score != null ? Number(record.score) + ' 分' : '' }}</div>
     <p v-if="record?.completed === false">未练满规定时长，以下数据仅供参考。</p>
-    <p v-else-if="record?.score != null">满分速度 {{ record.target_cpm }} CPM · 速度达标比例 × 准确率 × 100</p>
+    <p v-else-if="record?.score != null">满分速度 {{ targetLabel(record.target_cpm,record.lang) }} · 速度达标比例 × 准确率 × 100</p>
     <div class="grid">
       <div v-for="it in items" :key="it.label" class="cell">
         <div class="v">{{ it.val }}
@@ -53,6 +54,7 @@ const items = computed(() => [
       <n-button type="warning" size="small" @click="$emit('resubmit')">重试提交</n-button>
     </div>
     <div v-else-if="saveStatus === 'saved'" class="guest-tip">{{ record?.completed === false ? '未完成记录已保存' : '✅ 成绩已保存' }}</div>
+    <div v-else-if="saveStatus === 'assisted'" class="guest-tip">本次使用了粘贴或拖入，仅显示本地结果，不保存或参与排名。</div>
     <div v-else-if="saveStatus === 'failed'" class="guest-tip" role="alert">未能保存练习成绩，请检查网络和登录状态。</div>
     <div v-else-if="!saved" class="guest-tip">💡 访客模式成绩不会保存，使用学号登录即可记录成绩、解锁成就！</div>
     <n-space justify="center" style="margin-top: 16px">

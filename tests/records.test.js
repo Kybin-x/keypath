@@ -55,3 +55,8 @@ it('游戏写入被拒绝时不显示保存成功也不打卡', async () => {
   expect(await saveLog({ kind: 'game', game: 'garden', result: { ...result, activeSec: 60 } })).toEqual({ saved: false, unlocked: [] })
   expect(from).toHaveBeenCalledTimes(1)
 })
+it('粘贴的自由练习不写入成绩、打卡或成就', async () => {
+  dbAvailable.mockResolvedValue(true)
+  expect(await saveLog({result:{...result,usedTransfer:true}})).toMatchObject({saved:false})
+  expect(from).not.toHaveBeenCalled()
+})

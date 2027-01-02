@@ -116,12 +116,17 @@ async function onFinish(r) {
   result.value = r
   phase.value = 'result'
   unlocked.value = []
+  if (r.usedTransfer) {
+    lastResult.value = null
+    logState.value = 'assisted'
+    return
+  }
   logState.value = user.isLogin ? 'saving' : ''
   // 共享机房的账号之间不互相比较成绩，缓存异常也不影响提交。
-  const key = 'kp_last_practice:' + (user.user?.id || 'guest')
+  const key = 'kp_last_practice:' + (user.user?.id || 'guest') + ':' + current.value.lang
   try {
     lastResult.value = JSON.parse(localStorage.getItem(key) || 'null')
-    localStorage.setItem(key, JSON.stringify({ cpm: r.cpm, accuracy: r.accuracy }))
+    localStorage.setItem(key, JSON.stringify({ cpm: r.cpm, wpm: r.wpm, accuracy: r.accuracy }))
   } catch { lastResult.value = null }
   if (user.isLogin) {
     const attempt = result.value
