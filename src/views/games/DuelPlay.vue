@@ -1,0 +1,385 @@
+<script setup>
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { NButton } from 'naive-ui'
+import { acceptMove, botTarget, decide, flagOpportunities, isTeam, standings, starValue, targets, teamName } from '../../lib/duel'
+import { useGameRound } from '../../lib/gameRound'
+import { playFx } from '../../lib/sound'
+import { confetti } from '../../lib/confetti'
+import WorldLayer from './WorldLayer.vue'
+import { fighters, botDelay, scenes, sceneIndex } from '../../lib/arcade'
+import DuelScene from './DuelScene.vue'
+
+const props = defineProps({round:Object,net:Object,botInterval:Number,rules:String})
+defineEmits(['again','exit'])
+const { net, botInterval } = props
+const { game, lang, start, end } = props.round
+const fight = game==='arcade'
+const level = computed(()=>props.round.level || 1)
+// 保留上一关击败动画，答下一题时立即结束。输入框和计时一直运行。
+const departing = ref(false)
+let sceneTimer
+const displayLevel = computed(()=>level.value-Number(departing.value))
+const place = computed(()=>sceneIndex(game,displayLevel.value,props.round.scene))
+const heroes = computed(()=>fight ? props.round.players.map(p=>departing.value && p.team===1 ? props.round.last.targetHero : p.hero) : [0,1])
+const effect = computed(()=>last.value && {...props.round.last,side:last.value.team%2})
+const delay = ()=> botInterval*1000*(fight ? botDelay(level.value) : 1)
+const { score, status, begin, finish } = useGameRound(game)
+const player = computed(()=>props.round.players.find(p=>p.key===net.key))
+const words = computed(()=>targets(props.round,net.key))
+const tiles = computed(()=>Object.fromEntries(words.value.map(t=>[t.index,t])))
+const hints = computed(()=>flagOpportunities(props.round.cells,player.value.team))
+const totals = computed(()=>standings(props.round))
+const pull = computed(()=>game==='tug' ? (totals.value[1]-totals.value[0])/props.round.goal : 0)
+const ranking = computed(()=>[...props.round.players].sort((a,b)=>b.points-a.points))
+const result = computed(()=>props.round.result)
+const victor = computed(()=>{
+  const side = result.value?.winner
+  if (side==null) return ''
+  return isTeam(game) ? teamName(side) : props.round.players[side].name
+})
+const won = computed(()=>result.value?.winner===player.value.team)
+const last = computed(()=>props.round.players.find(p=>p.key===props.round.last?.key))
+const now = ref(net.now())
+const countdown = computed(()=>Math.min(3,Math.max(0,Math.ceil((start-now.value)/1000))))
+const seconds = computed(()=>Math.max(0,Math.ceil((end-Math.max(start,now.value))/1000)))
+const playing = computed(()=>!countdown.value && seconds.value>0 && !result.value)
+const input = ref(null)
+const prefix = ref('')
+const hint = ref('')
+const pending = ref(null)
+let mistakes = 0, botAt = start+delay()
+let composing = false, stale = false, pendingTimer, hintTimer
+
+function tick() {
+  now.value = net.now()
+  if (now.value>=end) {
+    if (botInterval) decide(props.round,now.value)
+    else net.expire()
+  } else if (botInterval && now.value>=botAt) {
+    const bot = props.round.players[1]
+    const target = botTarget(props.round)
+    if (target) acceptMove(props.round,{id:props.round.id,key:bot.key,hits:bot.hits,...target},now.value)
+    botAt = now.value+delay()
+  }
+}
+function clearEntry() {
+  prefix.value = ''
+  if (composing) stale = true
+  else if (input.value) input.value.value = ''
+  pending.value = null
+  clearTimeout(pendingTimer)
+}
+function flash(text) {
+  hint.value = text
+  clearTimeout(hintTimer)
+  hintTimer = setTimeout(()=>{ hint.value='' },950)
+}
+function type(e) {
+  if (composing || e.isComposing) return
+  const el = e.target
+  if (!playing.value || pending.value || stale || /^insertFrom(Paste|Drop)/.test(e.inputType)) {
+    el.value = prefix.value
+    stale = false
+    return
+  }
+  const value = el.value.trim().toLowerCase()
+  const target = words.value.find(t=>t.word===value)
+  if (!target) {
+    if (words.value.some(t=>t.word.startsWith(value))) prefix.value = value
+    else {
+      mistakes++
+      el.value = prefix.value
+      flash('再看一下题目')
+    }
+    return
+  }
+  clearEntry()
+  hint.value = ''
+  const move = {id:props.round.id,key:net.key,hits:player.value.hits,index:target.index,word:value}
+  if (botInterval) acceptMove(props.round,move,net.now())
+  else {
+    pending.value = target
+    net.submit(move)
+    pendingTimer = setTimeout(()=>{ pending.value=null; flash('未收到确认，请重试') },2500)
+  }
+}
+function endComposition(e) {
+  composing = false
+  type(e)
+}
+
+begin()
+const timer = setInterval(tick,80)
+watch(playing,async active=>{
+  if (active) {
+    await nextTick()
+    input.value?.focus()
+  }
+},{immediate:true})
+watch(level,()=>{
+  if (props.round.last?.ko) {
+    departing.value = true
+    sceneTimer = setTimeout(()=>{ departing.value=false },520)
+  }
+  botAt = net.now()+delay()
+  playFx('win')
+})
+watch(countdown,()=>playFx('tick'))
+watch(()=>props.round.turn,()=>{
+  if (!props.round.last?.ko) {
+    clearTimeout(sceneTimer)
+    departing.value = false
+  }
+  if (game==='blitz') botAt = net.now()+botInterval*1000
+  if (last.value?.key===net.key) {
+    playFx(effect.value?.ko ? 'knockout' : effect.value?.special ? 'power' : fight ? 'punch' : 'pop')
+    clearEntry()
+  } else if (fight) {
+    playFx('tick')
+  } else if (game==='flags' && pending.value && props.round.cells[pending.value.index]!==null) {
+    clearEntry()
+    flash('这格已被抢占，试试其他格')
+  } else if (game==='blitz' || (prefix.value && !words.value.some(t=>t.word.startsWith(prefix.value)))) {
+    clearEntry()
+  }
+})
+// 连续两次快照间可能有多人得分，个人答题数也要单独检查。
+watch(()=>player.value.hits,clearEntry)
+watch(()=>!!result.value,done=>{
+  if (!done) return
+  clearInterval(timer)
+  const p = player.value
+  const durationSec = Math.max(1,Math.round((result.value.at-start)/1000))
+  const cpm = Math.round(p.chars*60/durationSec)
+  score.value = p.points*10
+  finish(lang,{durationSec,cpm,wpm:lang==='en' ? Math.round(cpm/5) : 0,errors:mistakes,
+    accuracy:p.hits ? Math.round(100*p.hits/(p.hits+mistakes)) : 0})
+  if (won.value) {
+    playFx('win')
+    confetti({count:60})
+  } else if (result.value.winner!==null) playFx('lose')
+},{immediate:true})
+onBeforeUnmount(()=>{
+  clearInterval(timer)
+  clearTimeout(hintTimer)
+  clearTimeout(sceneTimer)
+  clearTimeout(pendingTimer)
+})
+</script>
+
+<template>
+  <div class="layout">
+    <section class="field">
+      <div v-if="fight" class="health">
+        <div v-for="(p,i) in round.players" :key="p.key" class="fighter" :class="{right:i}">
+          <span>{{ fighters[heroes[i]].name }}{{p===player?' · 我':''}} <b>{{departing && i ? 0 : p.hp}} {{p.shield?'＋盾'+p.shield:''}}</b></span>
+          <div class="life"><i :style="{width:(departing && i ? 0 : p.hp)*100/p.maxHp+'%'}"></i></div>
+          <div class="charge"><i v-for="j in 4" :key="j" :class="{full:j<=p.charge}"></i></div>
+        </div>
+        <strong :class="{urgent:seconds<=10}">{{seconds}}s</strong>
+      </div>
+      <div v-else class="bar">
+        <b v-if="isTeam(game)" class="blue">蓝队 {{ totals[0] }}</b>
+        <b v-else class="purple">{{ starValue(round.turn)===2 && !result ? '双倍星 ★ ×2' : '闪电抢星' }}</b>
+        <strong :class="{urgent:seconds<=10}">{{ seconds }} s</strong>
+        <b v-if="isTeam(game)" class="orange">{{ totals[1] }} 橙队</b>
+        <b v-else class="purple">目标 {{ round.goal }} ★</b>
+      </div>
+      <div class="stage" @click="input?.focus()">
+        <div v-if="game==='flags'" class="board">
+          <WorldLayer :scene="place"/>
+          <div v-for="(owner,i) in round.cells" :key="i" class="tile"
+            :class="[{line:result?.line?.includes(i)},owner===null ? '' : owner ? 'orange':'blue']">
+            <span v-if="owner!==null" class="claimed">
+              <svg viewBox="0 0 52 54" aria-hidden="true">
+                <ellipse cx="23" cy="49" rx="18" ry="4" fill="#18276652"/>
+                <path d="M12 48V6" stroke="#ffe197" stroke-width="5" stroke-linecap="round"/>
+                <path d="M13 7Q23 0 34 7T50 6L45 18L50 31Q41 37 31 31T13 31Z" fill="white"/>
+                <path d="M28 10L31 16L38 17L33 22L34 28L28 25L22 28L23 22L18 17L25 16Z" fill="currentColor"/>
+              </svg>
+              {{ teamName(owner) }}
+            </span>
+            <template v-else-if="!result && !countdown">
+              <span v-if="hints[i]" :class="['strategy',{block:hints[i]==='封堵'}]">{{hints[i]}}</span>
+              <span :data-word="tiles[i].word">
+                <template v-if="tiles[i].word.startsWith(prefix)"><em>{{ prefix }}</em>{{ tiles[i].word.slice(prefix.length) }}</template>
+                <template v-else>{{ tiles[i].word }}</template>
+              </span>
+              <small v-if="tiles[i].meaning">{{ tiles[i].meaning }}</small>
+            </template>
+            <template v-else>·</template>
+          </div>
+        </div>
+        <DuelScene v-else :game="game" :pull="pull" :pulse="round.turn" :last="effect?.ko && !result && !departing ? null : effect" :winner="departing ? 0 : game==='blitz'?null:result?.winner"
+          :heroes="heroes" :scene="round.scene" :level="displayLevel" :double="starValue(round.turn)===2"/>
+        <template v-if="fight && !countdown && !result">
+          <div class="bonus">{{ round.campaign?'第 '+displayLevel+' / 3 关 · ':'' }}{{ scenes[place].name }}</div>
+          <div v-if="displayLevel>1" :key="displayLevel" class="promote" role="status">{{ level===2?'升级 · 星冠觉醒':'最终关 · 金翼觉醒' }}</div>
+        </template>
+        <div v-if="game==='blitz' && !countdown && !result" :class="['bonus',{gold:starValue(round.turn)===2}]">
+          第 {{ round.turn+1 }} 题 · ★ ×{{ starValue(round.turn) }}
+        </div>
+        <div v-if="game==='tug' && !countdown && !result" class="bonus">
+          {{ pull ? (pull>0 ? '橙队' : '蓝队')+'领先 '+Math.abs(totals[0]-totals[1])+' 词' : '势均力敌' }}
+        </div>
+        <div v-if="fight && result" :class="['finish', {loss:!won}]">
+          <strong>{{result.winner===null?'平局':won ? (round.campaign?'通关':'胜利'):'惜败'}}</strong>
+          <span>{{player.hits}} 次命中</span>
+        </div>
+        <div v-if="countdown" class="count">{{ countdown }}</div>
+      </div>
+      <div v-if="result" :class="['summary',result.winner==null?'draw':won?'win':'lose']">
+        <h2>{{ result.winner===null ? '平局' : won ? '胜利！' : '惜败，再接再厉' }}</h2>
+        <div>{{ result.reason }}{{ victor ? '，'+victor+'获胜' : '' }} · 个人得分 {{ score }} 分</div>
+        <small>{{ status }}</small>
+        <div class="buttons">
+          <n-button v-if="net.host.value || botInterval" type="primary" @click="$emit('again')">再来一局</n-button>
+          <span v-else>等待房主再开</span>
+          <n-button @click="$emit('exit')">返回</n-button>
+        </div>
+      </div>
+      <template v-else>
+        <div v-if="game!=='flags'" class="prompt">
+          <template v-if="playing && words.length">
+            <strong :data-word="words[0].word"><em>{{ prefix }}</em>{{ words[0].word.slice(prefix.length) }}</strong>
+            <span>{{ words[0].meaning }}</span>
+          </template>
+          <span v-else>{{ countdown ? '准备好了吗？' : '正在结算…' }}</span>
+        </div>
+        <input ref="input" aria-label="对战输入" :disabled="!playing" :maxlength="16"
+          :placeholder="game==='flags' ? '输入任意未占格中的词' : '在这里打字，打对自动提交'"
+          autocomplete="off" autocapitalize="off" spellcheck="false"
+          @input="type" @compositionstart="composing=true" @compositionend="endComposition"
+          @paste.prevent @dragover.prevent @drop.prevent/>
+        <div class="notice" aria-live="polite">
+          <span v-if="hint">{{ hint }}</span>
+          <template v-else-if="pending">等待判定…</template>
+          <template v-else-if="fight && player.charge===3">下一词释放大招 · {{ fighters[player.hero].skill }}</template>
+          <template v-else-if="fight && last">{{last.name}} · {{round.last.title}} · 造成 {{round.last.damage}} 点伤害</template>
+          <template v-else-if="last">{{ last.name }} {{ {flags:'插旗',tug:'拉绳',blitz:'摘星'}[game] }} +{{ round.last.value }}</template>
+          <template v-else>{{ lang==='en' ? '英文模式 · 请切换到英文输入法' : '中文模式 · 请使用中文输入法' }}</template>
+        </div>
+      </template>
+    </section>
+    <section class="side">
+      <h3>{{round.campaign ? '擂台闯关' : botInterval ? '电脑陪练' : '房间 '+net.code.value }}</h3>
+      <p>{{ rules }}</p>
+      <div v-for="p in ranking" :key="p.key" class="rank" :class="{me:p.key===net.key}">
+        <b v-if="isTeam(game)" :class="p.team ? 'orange':'blue'">{{ teamName(p.team) }}</b>
+        <span>{{ p.name }}{{ p.key===net.key ? '（我）' : '' }}</span>
+        <div v-if="game==='blitz'" class="meter"><i :style="{width:Math.min(100,p.points*100/round.goal)+'%'}"></i></div>
+        <strong v-if="fight">{{p.points*10}} 分</strong>
+        <strong v-else>{{ p.points }} {{ {tug:'词',blitz:'★',flags:'旗'}[game] }}</strong>
+      </div>
+      <template v-if="fight">
+        <div class="skill" v-for="p in round.players" :key="p.key">
+          <strong>{{p===player?'我方':'对手'}} · {{fighters[heroes[p.team]].skill}}</strong>
+          <small>{{fighters[heroes[p.team]].desc}}</small>
+        </div>
+        <p>每 4 词放一次大招。普攻 10 分，大招 20 分，绝杀另加 30 分。</p>
+      </template>
+      <p v-else>每{{ {tug:'答对一词',blitz:'获得一颗星',flags:'插一面旗'}[game] }}得 10 分。</p>
+      <div v-if="game==='flags'" class="tip">先抢中心，再抢对角。看到「连线」可直接取胜，看到「封堵」要小心对方抢先。</div>
+      <div v-else-if="game==='tug'" class="tip">盯住红色绸带，把它拉到己方终点线。每位队员可以按自己的速度打字。</div>
+      <div v-else-if="game==='blitz'" class="tip">抢答相同的词，第 4、8、12 等题得双倍星。题目切换后直接输入新词。</div>
+      <div v-if="round.campaign" class="route">
+        <b v-for="n in 3" :key="n" :class="{here:displayLevel===n}">{{n<displayLevel || won ? '✓' : n}} {{scenes[sceneIndex(game,n,round.scene)].name}}</b>
+      </div>
+      <small v-if="!botInterval">以房主收到正确答案的顺序判定。中途有人离开会取消本局。</small>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.layout {display:grid;grid-template-columns:minmax(0,2fr) minmax(270px,1fr);gap:18px;align-items:stretch}
+section {padding:18px;border-radius:20px;background:var(--kp-surface);border:1px solid var(--kp-line)}
+.field {text-align:center}
+.bar,.rank,.buttons,.prompt {display:flex;align-items:center;gap:10px}
+.bar {justify-content:space-between;font-size:17px;margin-bottom:14px}
+.bar strong {font:800 25px monospace}
+.urgent,.notice span {color:#d44f32}
+b {padding:4px 12px;border-radius:10px}
+.blue {background:#dcecff;color:#164d9e}
+.orange {background:#ffe6d2;color:#ae4500}
+.purple {background:#ece4ff;color:#6933be}
+.stage {position:relative;border-radius:15px;overflow:hidden;cursor:text}
+.board {display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:clamp(12px,3cqw,28px);position:relative;background:#142946}
+.tile {position:relative;display:grid;border:2px solid #d4edff96;align-content:center;line-height:1.25;height:clamp(76px,10cqw,110px);border-radius:12px;font-weight:800;font-size:clamp(17px,3cqw,28px);box-shadow:0 5px #0a234b92,inset 0 -6px #04266128;text-shadow:0 1px 4px #081a4b}
+.tile:not(.orange,.blue) {background:linear-gradient(145deg,#4b7ab7df,#18244fec);color:white}
+.tile small {font-size:14px;margin-top:4px}
+.strategy {position:absolute;right:4px;top:3px;font-size:11px;line-height:1.2;color:#533400;padding:1px 4px;border-radius:6px;background:#ffdf76;text-shadow:none}
+.strategy.block {color:#7c2133;background:#ffcfce}
+.tile:has(.strategy) {border-color:#ffdf76}
+.tile:has(.block) {border-color:#ff8976}
+.finish {position:absolute;inset:0;display:grid;align-content:center;justify-items:center;pointer-events:none;color:white;background:linear-gradient(transparent,#2e0b5333,transparent);text-shadow:0 3px 6px #1a174a}
+.finish strong {font-size:clamp(30px,5.5cqw,62px);font-style:italic;color:#ffe368;font-weight:1000;line-height:1.3;text-shadow:0 4px 0 #933c1d,0 0 16px #e2811b;-webkit-text-stroke:1px #fff7bd}
+.finish span {font-size:clamp(11px,1.4cqw,16px);border-radius:20px;padding:3px 11px;font-weight:bold;background:#13123ecf}
+.finish.loss strong {color:#e4f4ff;text-shadow:0 4px #285aa4,0 0 10px #113962}
+@media(prefers-reduced-motion:no-preference) {
+  .finish {animation:finish .46s .55s both}
+  .finish.loss {animation:fade .6s .55s both}
+}
+@keyframes finish {from {opacity:0;scale:2.1}70% {scale:.86}to {scale:1}}
+.tile small {color:#ffe399}
+.tile.orange {background:linear-gradient(#ffa43a,#e54a24);color:#fe6e17}
+.tile.blue {background:linear-gradient(#33cfff,#2357ed);color:#255cf5}
+.tile.line {outline:3px solid #ffd66b;box-shadow:0 0 22px #ffb632}
+.claimed {display:grid;justify-items:center;color:white;font-size:14px}
+.claimed svg {width:clamp(30px,5cqw,50px);color:#fb7a22}
+.blue .claimed svg {color:#305cfd}
+.tile em {color:#7affd0}
+.tip,.skill {border-radius:12px;margin:14px 0;padding:14px;font-size:14px;background:var(--kp-subtle)}
+.skill small {display:block;margin-top:4px}
+.side {display:flex;flex-direction:column}
+.side>small {margin-top:auto}
+.route {display:flex;flex-wrap:wrap;gap:5px;margin-top:auto}
+.route b {padding:4px 6px;color:var(--kp-muted);font-size:12px}
+.route .here {background:#e3eaff;color:#214eaa}
+.health {display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:12px;margin-bottom:14px}
+.health strong {grid-area:1/2;font:900 clamp(17px,2.8cqw,26px) monospace}
+.fighter {font-weight:800;font-size:14px}
+.fighter span {display:flex;justify-content:space-between;flex-wrap:wrap}
+.fighter b {padding:0}
+.right span {flex-direction:row-reverse}
+.life {height:12px;border:2px solid #201c49;background:#3c375b;overflow:hidden;border-radius:8px}
+.life i {display:block;height:100%;background:linear-gradient(#6cefff,#1877ee);transition:width .24s}
+.right .life i {margin-left:auto;background:linear-gradient(#ffc43b,#ff573b)}
+.charge {display:flex;gap:3px;margin-top:4px}
+.right .charge {flex-direction:row-reverse}
+.charge i {height:5px;background:#859ac655;border-radius:6px;flex:1}
+.charge .full {background:#ffae24;box-shadow:0 0 5px #ffde6f}
+.promote {position:absolute;bottom:6%;left:50%;transform:translateX(-50%);font-weight:900;white-space:nowrap;color:#714513;background:#ffe888;padding:2px 10px;border-radius:14px;pointer-events:none;animation:promote 1.6s forwards}
+.summary {background:var(--kp-subtle);border-radius:16px;padding:12px}
+.win h2 {color:#b46708}
+.lose h2 {color:var(--kp-muted)}
+@media(prefers-reduced-motion:no-preference){
+  .claimed,.summary.win h2 {animation:plant .4s ease-out}
+  .summary.lose {animation:fade .5s ease-out}
+}
+@keyframes promote {0%,75% {opacity:1}100% {opacity:0}}
+@keyframes plant {from {scale:.4;opacity:0}70% {scale:1.14}}
+@keyframes fade {from {opacity:0;translate:0 -10px}}
+@container(max-width:470px){.fighter {font-size:11px}.health {gap:6px}.tile {min-width:0}.tile span {overflow-wrap:anywhere}.tile small {font-size:12px}}
+
+.bonus {position:absolute;left:50%;transform:translateX(-50%);top:5%;background:#14184dcc;color:white;border:1px solid #fff6;font-size:clamp(12px,1.6cqw,16px);border-radius:40px;padding:3px 14px;font-weight:700;white-space:nowrap}
+.bonus.gold {background:#ffe77d;color:#7b3e08}
+.meter {width:23%;height:7px;border-radius:9px;background:var(--kp-line);overflow:hidden}
+.meter i {display:block;height:100%;background:linear-gradient(90deg,#8557e8,#f96598);transition:width .25s}
+.count {position:absolute;inset:0;background:#15295660;display:grid;place-items:center;color:white;font:bold 84px system-ui;text-shadow:0 5px #26447c}
+.prompt {justify-content:center;min-height:64px;font-size:17px}
+.prompt strong {font-size:32px;letter-spacing:2px}
+em {font-style:normal;color:#0da887}
+input {width:100%;box-sizing:border-box;padding:10px 6px;font-family:inherit;font-size:20px;text-align:center;border:2px solid var(--kp-line);color:inherit;background:var(--kp-subtle);border-radius:14px;outline:none}
+input:focus {border-color:var(--kp-primary)}
+input::placeholder {font-size:15px}
+.stage:has(.board)+input {margin-top:14px}
+.notice,small,p {color:var(--kp-muted);font-size:14px}
+.notice,.summary {margin-top:12px}
+h2,h3 {margin:0}
+.buttons {justify-content:center;margin-top:14px}
+.rank {padding:11px 8px;border-bottom:1px solid var(--kp-line)}
+.rank b {font-size:12px;padding:3px 6px}
+.rank span {flex:1;overflow-wrap:anywhere}
+.rank.me {background:var(--kp-subtle);border-radius:9px;font-weight:700}
+@container(max-width:760px){.layout {grid-template-columns:minmax(0,1fr);gap:10px}section {padding:12px}.bar {font-size:14px}.board {gap:6px;padding:6px}.bar b {padding:4px 6px}.bar strong {font-size:20px}}
+</style>

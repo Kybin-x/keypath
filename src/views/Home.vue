@@ -1,4 +1,5 @@
 <script setup>
+import { checkTaskLanguages } from '../lib/textLanguage'
 import { targetLabel } from '../lib/ranking'
 import { ref, onMounted, computed } from 'vue'
 import { NCard, NButton, NSpin } from 'naive-ui'
@@ -26,14 +27,14 @@ onMounted(async () => {
     if (ts.error) throw ts.error
     const ids = (ts.data || []).map(r => r.task_id)
     if (ids.length) {
-      const { data: tasks, error } = await supabase.from('tasks').select('id,title,deadline,duration_sec,target_cpm,texts(lang)')
+      const { data: tasks, error } = await supabase.from('tasks').select('id,title,deadline,duration_sec,target_cpm,text_id,texts(lang)')
         .in('id', ids).eq('status', 'open').lte('start_at', now.toISOString()).gt('deadline', now.toISOString()).order('deadline')
       if (error) throw error
       if (!tasks.length) return
       const done = await supabase.from('task_records').select('task_id').eq('student_id', uid).eq('completed', true).in('task_id', tasks.map(t => t.id))
       if (done.error) throw done.error
       const finished = new Set(done.data.map(r => r.task_id))
-      pendingTasks.value = tasks.filter(t => !finished.has(t.id))
+      pendingTasks.value = await checkTaskLanguages(supabase,tasks.filter(t => !finished.has(t.id)))
     }
   } catch { failed.value = true }
   finally { loading.value = false }
@@ -137,7 +138,7 @@ h2 { margin:0; font-size:clamp(19px,2cqi,24px); font-weight:750; }
 b,small { display:block; }
 b { font-size:clamp(17px,1.55cqi,21px); line-height:1.4; }
 small { color:var(--kp-muted); font-size:clamp(13px,1.08cqi,14px); margin-top:6px; }
-.features { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.features { grid-template-columns:repeat(4,minmax(0,1fr)); }
 .cover { aspect-ratio:2.45; overflow:hidden; }
 .cover img { width:100%; height:100%; object-fit:cover; object-position:center 46%; }
 .feature { padding:16px 20px 19px; }
@@ -147,7 +148,7 @@ small { color:var(--kp-muted); font-size:clamp(13px,1.08cqi,14px); margin-top:6p
   .links a:hover img { transform:scale(1.055); }
 }
 @container(max-width:950px) {
-  .entries { grid-template-columns:1fr 1fr; }
+  .entries,.features { grid-template-columns:1fr 1fr; }
   .entries img { width:62px; }
   .feature { padding:12px; }
   .feature svg { display:none; }

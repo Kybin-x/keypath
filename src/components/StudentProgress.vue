@@ -1,4 +1,5 @@
 <script setup>
+import { checkRecordLanguages } from '../lib/textLanguage'
 import { computed, onMounted, ref } from 'vue'
 import { NButton, NSpin } from 'naive-ui'
 import { supabase } from '../lib/supabase'
@@ -23,13 +24,14 @@ async function load() {
   const metrics = 'lang,cpm,wpm,accuracy,errors,duration_sec'
   try {
     const [logs, tasks, days, defs, owned] = await Promise.all([
-      fetchAllRows(() => supabase.from('practice_logs').select('kind,score,created_at,' + metrics).eq('user_id',id).order('created_at').order('id')),
-      fetchAllRows(() => supabase.from('task_records').select('completed,ended_paused,submitted_at,' + metrics).eq('student_id',id).eq('completed',true).order('submitted_at').order('id')),
+      fetchAllRows(() => supabase.from('practice_logs').select('kind,score,text_id,created_at,' + metrics).eq('user_id',id).order('created_at').order('id')),
+      fetchAllRows(() => supabase.from('task_records').select('tasks(text_id),completed,ended_paused,submitted_at,' + metrics).eq('student_id',id).eq('completed',true).order('submitted_at').order('id')),
       fetchAllRows(() => supabase.from('checkins').select('day').eq('user_id',id).order('day')),
       supabase.from('achievements').select('id,icon,title,description,hidden,threshold,rule_type').order('sort'),
       supabase.from('user_achievements').select('achievement_id,unlocked_at').eq('user_id',id),
     ])
-    stats.value = studentProgress(logs,tasks,days,new Date())
+    const verified = await checkRecordLanguages(supabase,logs,tasks)
+    stats.value = studentProgress(verified.practice,verified.submissions,days,new Date())
     badges.value = defs.error || owned.error ? null : studentBadges(defs.data,owned.data,stats.value.best)
   } catch { failed.value = true }
   finally { loading.value = false }

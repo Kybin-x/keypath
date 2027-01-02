@@ -1,4 +1,5 @@
 <script setup>
+import { checkedText, taskRecordLanguage } from '../lib/textLanguage'
 import { speedLabel, targetLabel } from '../lib/ranking'
 // 任务执行页：文稿预览 → 计时练习 → 提交成绩 + 对比；练习中通过授权接口更新教师大屏
 import { ref, onMounted, onBeforeUnmount } from 'vue'
@@ -47,7 +48,7 @@ onMounted(async () => {
     const { data: recs, error: recError } = await supabase.from('task_records').select('*').eq('task_id', taskId)
       .eq('student_id', studentId).order('submitted_at', { ascending: false }).limit(1)
     if (recError) throw recError
-    lastRec.value = recs?.[0] || null
+    lastRec.value = taskRecordLanguage(recs?.[0],text.value?.lang) || null
     subscribeTask()
     let pending
     try { pending = JSON.parse(localStorage.getItem(pendingKey) || 'null') } catch { /* 忽略损坏的备份 */ }
@@ -103,7 +104,7 @@ async function refreshTask(id = null) {
     const { data: tx, error: textError } = await supabase.from('texts').select('*').eq('id', next.text_id).single()
     if (disposed || seq !== request || blocked.value) return false
     if (textError) throw textError
-    text.value = tx
+    text.value = checkedText(tx)
   }
   return !!text.value
 }

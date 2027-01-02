@@ -1,4 +1,5 @@
 <script setup>
+import { useRoute } from 'vue-router'
 import { gameSettings } from '../../lib/gameConfig'
 // 🏃 赛跑竞速：打字速度控制奔跑；多人实时对战（Supabase Realtime 房间）或单人挑战电脑
 import { ref, computed, onBeforeUnmount, onMounted } from 'vue'
@@ -20,7 +21,7 @@ const user = useUserStore()
 const state = ref('ready')       // ready | lobby | countdown | racing | over
 const mode = ref('solo')         // solo | host | join
 const roomCode = ref('')
-const joinCode = ref('')
+const joinCode = ref(String(useRoute().query.room || '').slice(0,4))
 const players = ref({})          // key -> {name, progress, cpm, done, rank}
 const myKey = ref('p' + Math.random().toString(36).slice(2, 8))
 const myName = computed(() => user.user?.name || '访客' + myKey.value.slice(-3))
@@ -213,7 +214,7 @@ function restart() {
 </script>
 
 <template>
-  <GameShell game="race" title="赛跑竞速 TypeRace" :score="score" :state="state === 'lobby' || state === 'countdown' || state === 'racing' ? 'playing' : state" @restart="restart">
+  <GameShell :level="1+Math.min(2,Math.floor((players[myKey]?.progress || 0)*3))" game="race" title="赛跑竞速 TypeRace" :score="score" :state="state === 'lobby' || state === 'countdown' || state === 'racing' ? 'playing' : state" @restart="restart">
     <template #setup>
       <n-space vertical align="center" :size="18">
         <!-- 文稿选择 -->
@@ -259,7 +260,7 @@ function restart() {
 
     <!-- 比赛 -->
     <div v-else-if="state === 'racing'" class="race">
-      <div class="tracks">
+      <div class="tracks world-stage">
         <div v-for="p in ranking" :key="p.key" class="track">
           <span class="pname" :class="{ me: p.key === myKey }">{{ p.name }}</span>
           <div class="lane">

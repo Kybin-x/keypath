@@ -1,4 +1,5 @@
 <script setup>
+import { checkRecordLanguages } from '../lib/textLanguage'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { NAvatar, NButton, NEmpty, NInput, NPagination, NSelect, NSpin } from 'naive-ui'
@@ -45,8 +46,8 @@ async function load(refresh = true) {
       fetchAllRows(() => supabase.from('users').select('id,name,class_id,role,avatar').eq('role','student').order('id')),
       fetchAllRows(() => supabase.from('classes').select('id,name').order('id')),
       fetchAllRows(() => supabase.from('user_achievements').select('user_id,achievement_id').order('user_id').order('achievement_id')),
-      fetchAllRows(() => supabase.from('tasks').select('id,title,score_rule,deadline').neq('status','draft').order('deadline',{ascending:false}).order('id')),
-      fetchAllRows(() => supabase.from('practice_logs').select('user_id,kind,created_at,'+fields).eq('kind','practice').order('created_at').order('id')),
+      fetchAllRows(() => supabase.from('tasks').select('id,title,text_id,score_rule,deadline').neq('status','draft').order('deadline',{ascending:false}).order('id')),
+      fetchAllRows(() => supabase.from('practice_logs').select('user_id,kind,text_id,created_at,'+fields).eq('kind','practice').order('created_at').order('id')),
       fetchAllRows(() => supabase.from('task_records').select('student_id,task_id,completed,ended_paused,submitted_at,score,'+fields).eq('completed',true).order('submitted_at').order('id')),
     ]) : null
     const [result,logs,clock] = await Promise.all([
@@ -57,12 +58,14 @@ async function load(refresh = true) {
     if (request !== sequence) return
     if (result) {
       const [students,classes,badges,tasks,practice,submissions] = result
+      const verified = await checkRecordLanguages(supabase,practice,submissions,tasks)
+      if (request !== sequence) return
       const counts = new Map(), names = new Map(classes.map(c => [c.id,c.name]))
       for (const b of badges) counts.set(b.user_id,(counts.get(b.user_id) || 0)+1)
       const users = students.map(u => ({...u,group:names.get(u.class_id) || '未分班',badges:counts.get(u.id)||0}))
       const scored = new Set(submissions.filter(r => r.score != null).map(r => r.task_id))
       data.value = {
-        users,tasks,records:practice.concat(submissions),
+        users,tasks,records:verified.practice.concat(verified.submissions),
         classes:classes.map(c => ({value:c.id,label:c.name})),
         options:tasks.map(t => ({value:t.id,label:t.title + ' · ' + shortDate(t.deadline) + (scored.has(t.id) ? '' : '（暂无评分）')})),
       }
@@ -100,8 +103,8 @@ const rows = computed(() => data.value ? buildRanking({
 const filtered = computed(() => rows.value.filter(r => (r.user.name+' '+r.user.group).toLowerCase().includes(search.value.trim().toLowerCase())))
 watch(filtered, () => { page.value = 1 })
 const visible = computed(() => filtered.value.slice((page.value-1)*20,page.value*20))
-const unit = computed(() => speedUnit(lang.value))
-const title = computed(() => ({game:'游戏得分',progress:'均速提升',task:'任务分数',speed:'打字速度',accuracy:'准确率',composite:'综合分'})[isTyping.value ? metric.value : board.value])
+const unit = computed(() => board.value === 'progress' ? '字/分' : speedUnit(lang.value))
+const title = computed(() => ({game:'游戏得分',progress:'中文均速提升',task:'任务分数',speed:'打字速度',accuracy:'准确率',composite:'综合分'})[isTyping.value ? metric.value : board.value])
 function main(r) {
   if (board.value === 'progress') return '+'+r.gain+' '+unit.value
   if (!isTyping.value) return r.score+' 分'
@@ -127,8 +130,8 @@ function source(r) {
 const rule = computed(() => {
   if (board.value === 'task') return '仅统计已完成且有评分的提交，按教师设置取'+(task.value?.score_rule === 'last' ? '最后一次完成的成绩' : '最高分')+'。同分依次比较速度、准确率。'
   if (board.value === 'game') return '每人取所选游戏的单局最高分，同分时最近达成的在前。'
-  const base = '统计有效输入满 '+minPracticeSeconds+' 秒的自由练习和已完成任务。速度须大于 0 且不超过 600 CPM。'
-  if (board.value === 'progress') return '比较相邻两个等长周期的平均速度，仅展示两期都有记录且有提升的学生。'+base
+  const base = '统计有效输入满 '+minPracticeSeconds+' 秒的自由练习和已完成任务。速度须大于 0 且不超过 600 '+(board.value === 'progress' ? '字/分' : 'CPM')+'。'
+  if (board.value === 'progress') return '只比较相邻两个周期的中文均速。两期都有中文记录且均速提升，才会上榜。'+base
   return ({speed:'取最快一次，同速时准确率高的在前。',accuracy:'取最准一次，准确率相同时速度快的在前。',composite:'综合分 = 同一次的速度 × 准确率，按最高综合分排序。'})[metric.value]+base
 })
 </script>
@@ -154,7 +157,8 @@ const rule = computed(() => {
           <NSelect v-if="board==='class'" v-model:value="classId" class="choice" :options="data?.classes || []" filterable placeholder="选择班级"/>
           <NSelect v-if="board==='task'" v-model:value="taskId" class="choice task" :options="data?.options || []" filterable placeholder="选择任务"/>
           <NSelect v-if="board==='game'" v-model:value="game" class="choice" :options="gameOptions"/>
-          <div v-if="isTyping || board==='progress'" class="switch">
+          <strong v-if="board==='progress'" class="zh-track">中文打字 · 字/分</strong>
+          <div v-if="isTyping" class="switch">
             <button v-for="[key,text] in languages" :key="key" :aria-pressed="lang===key" @click="lang=key">{{ text }}</button>
           </div>
           <div v-if="isTyping" class="switch">
@@ -162,10 +166,10 @@ const rule = computed(() => {
           </div>
           <NInput v-if="!user.isStudent" v-model:value="search" class="search" clearable placeholder="搜索姓名或班级"><template #prefix><SiteIcon name="search" :size="16"/></template></NInput>
         </div>
-        <p class="rule">{{ rule }}<span v-if="(isTyping || board==='progress') && lang!=='zh'">{{ lang==='en' ? '英文每 5 个字符计 1 词。' : '所有语言统一按字符数计速。' }}</span></p>
+        <p class="rule">{{ rule }}<span v-if="isTyping && lang!=='zh'">{{ lang==='en' ? '英文每 5 个字符计 1 词。' : '所有语言统一按字符数计速。' }}</span></p>
         <div v-if="loading" class="wait"><NSpin/></div>
         <NEmpty v-else-if="failed" description="未能加载完整数据，请重试"><template #extra><NButton @click="load()">重新加载</NButton></template></NEmpty>
-        <NEmpty v-else-if="!filtered.length" :description="search ? '没有找到匹配的学生' : board==='progress' ? '这两个周期暂无可展示的进步记录' : board==='task' ? '暂无已评分的成绩' : '所选范围暂无有效记录'"/>
+        <NEmpty v-else-if="!filtered.length" :description="search ? '没有找到匹配的学生' : board==='progress' ? '暂无符合条件的中文进步记录' : board==='task' ? '暂无已评分的成绩' : '所选范围暂无有效记录'"/>
         <template v-else>
           <div v-if="!search.trim() && page===1" class="podium" :class="{personal:user.isStudent}">
             <article v-for="r in rows.slice(0,3)" :key="r.user.id" :class="'place-'+r.rank">
@@ -211,6 +215,7 @@ nav button[aria-pressed=true]::after { content:''; position:absolute; inset:auto
 .switch button { flex:auto; font-size:13px; padding:6px 13px; border-radius:8px; line-height:18px; }
 .switch button[aria-pressed=true] { background:var(--kp-surface); box-shadow:0 1px 5px #2433671f; }
 .filters { margin-top:17px; }
+.zh-track { color:var(--accent); }
 .choice { width:190px; }
 .choice.task { width:min(100%,430px); }
 .search { margin-left:auto; width:210px; }

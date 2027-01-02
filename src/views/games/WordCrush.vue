@@ -147,8 +147,8 @@ onBeforeUnmount(() => { disposed = true; cancelAnimationFrame(raf); clearInterva
 </script>
 
 <template>
-  <GameShell game="crush" title="文字消消乐 WordCrush" :score="score" :state="state"
-    :extra="`关卡 ${level} ｜ ❤️ ${lives} ｜ 连击 ×${combo}`" @restart="start">
+  <GameShell :level="level" game="crush" title="文字消消乐 WordCrush" :score="score" :state="state"
+    :extra="`❤️ ${lives} ｜ 连击 ×${combo}`" @restart="start">
     <template #setup>
       <n-space vertical align="center">
         <n-radio-group v-model:value="mode">
@@ -164,7 +164,7 @@ onBeforeUnmount(() => { disposed = true; cancelAnimationFrame(raf); clearInterva
       <p>最高连击 ×{{ maxCombo }}</p>
     </template>
 
-    <div ref="arena" class="pool" :style="{ width: '100%', maxWidth: W + 'px', height: H + 'px' }">
+    <div ref="arena" class="pool world-stage" :style="{ width: '100%', maxWidth: W + 'px', height: H + 'px' }">
       <div v-for="b in blocks" :key="b.id" class="block"
         :style="{ left: b.x + 'px', top: b.y + 'px', background: `hsl(${b.hue} 65% 36%)` }">
         <span class="done">{{ b.word.slice(0, b.typed) }}</span><span>{{ b.word.slice(b.typed) }}</span>

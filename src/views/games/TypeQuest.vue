@@ -93,7 +93,7 @@ const ending = computed(() => story.value[story.value.length - 1])
 </script>
 
 <template>
-  <GameShell game="quest" title="文字冒险 TypeQuest" :score="score" :state="state" @restart="start">
+  <GameShell :level="Math.max(1,Math.min(story.length,3))" game="quest" title="文字冒险 TypeQuest" :score="score" :state="state" @restart="start">
     <template #setup>
       <n-space vertical align="center">
         <p style="opacity:.6">通过打字推进故事，你的速度和准确率决定故事走向与结局！</p>
@@ -102,7 +102,7 @@ const ending = computed(() => story.value[story.value.length - 1])
     </template>
     <template #over><p style="max-width: 380px">{{ ending }}</p></template>
 
-    <div class="quest">
+    <div class="quest world-stage">
       <n-card v-for="(s, i) in story" :key="i" size="small" class="story-card">{{ s }}</n-card>
       <div v-if="chapter && !chapter.end" class="typing-zone">
         <p class="prompt"><img src="/art/icons/quest.webp" alt="" width="46"> 打出下面的文字继续冒险</p>

@@ -104,7 +104,7 @@ watch(() => user.user?.id, id => { if (id) settings.loadRemote(id) }, { immediat
             <n-layout-content ref="content" :native-scrollbar="false"
               :content-style="{ padding: 'var(--gutter)', minHeight:'100%', ...contentGlass }" class="content">
               <main class="kp-page" :class="{ unbounded: route.path.startsWith('/admin/live') || route.path.endsWith('/run') || route.path === '/practice' }">
-                <router-view />
+                <router-view :key="route.meta.settings ? route.path : undefined" />
               </main>
             </n-layout-content>
           </div>

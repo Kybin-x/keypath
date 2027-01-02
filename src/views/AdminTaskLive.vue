@@ -1,4 +1,5 @@
 <script setup>
+import { textLanguage } from '../lib/textLanguage'
 import { serverClock } from '../lib/taskTime'
 import { speedOf, speedUnit } from '../lib/ranking'
 import { compareGrade, preferRecord } from '../lib/taskGrade'
@@ -18,7 +19,7 @@ const loading = ref(true)
 const task = ref(null)
 const textLen = ref(0)
 const expired = computed(() => task.value && (task.value.status !== 'open' || now.value >= Date.parse(task.value.deadline)))
-const lang = computed(() => task.value?.texts?.lang)
+const lang = computed(() => task.value?.texts && textLanguage(task.value.texts))
 const now = ref(Date.now())
 // sid -> { name, avatar, cpm, wpm, accuracy, errors, chars, done, lastTs, started }
 const students = ref({})

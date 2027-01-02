@@ -1,0 +1,112 @@
+import { expect, it } from 'vitest'
+import { createDuel, flagOpportunities, acceptMove, botTarget, decide, gameForCode, standings, startIssue, targets, lines } from '../src/lib/duel'
+import { duelWords } from '../src/data/duelWords'
+import { gameSettings } from '../src/lib/gameConfig'
+
+function game(mode, n=2, lang='en') {
+  const players = ['a','bot','b','c','d','e'].slice(0,n).map(key=>({key,name:key}))
+  return createDuel(mode,players,lang,gameSettings(mode),100,'round-1')
+}
+function answer(r,key='a',i=0) {
+  const {hits} = r.players.find(p=>p.key===key)
+  return {id:r.id,key,hits,...targets(r,key)[i]}
+}
+function hit(r,key='a',i) {
+  expect(acceptMove(r,answer(r,key,i),200)).toBe(true)
+}
+it('识别房间，限制组队人数',()=>{
+  expect(['T12345','B00001','F44444','X22222','T1234'].map(gameForCode)).toEqual(['tug','blitz','flags',null,null])
+  for (const id of ['tug','flags','blitz']) {
+    for (let n=1;n<=7;n++) expect(!startIssue(id,n)).toBe(n>=2 && n<=6 && (id==='blitz' || n%2===0))
+  }
+})
+it('拒绝提前、过期、重复、越局、错词、非法题号及非参赛者的答案',()=>{
+  const r=game('tug'), a=answer(r)
+  for (const time of [99,r.end]) expect(acceptMove(r,a,time)).toBe(false)
+  for (const patch of [{id:'past'},{index:2},{word:'wrong'},{key:'visitor'}]) {
+    expect(acceptMove(r,{...a,...patch},200)).toBe(false)
+  }
+  expect(acceptMove(r,a,r.start)).toBe(true)
+  expect(acceptMove(r,a,200)).toBe(false)
+  expect(standings(r)).toEqual([1,0])
+})
+it('拔河共享题序，个人进度独立，按两队差值判定',()=>{
+  const r=game('tug',4,'zh')
+  const first=answer(r)
+  hit(r)
+  expect(answer(r,'b').word).toBe(first.word)
+  expect(answer(r).word).not.toBe(first.word)
+  for (const key of ['bot','b','b','a','a']) hit(r,key)
+  expect(standings(r)).toEqual([5,1])
+  expect(r.result).toBeNull()
+  hit(r,'b')
+  expect(r.result.winner).toBe(0)
+  expect(acceptMove(r,answer(r,'bot'),201)).toBe(false)
+})
+it('抢星每题仅第一人得星，每四题双倍，个人星数达到目标获胜',()=>{
+  const r=game('blitz',6)
+  const late=answer(r,'bot')
+  hit(r,'e')
+  expect(acceptMove(r,late,201)).toBe(false)
+  for (let i=0;i<6;i++) hit(r,'e')
+  expect(standings(r)).toEqual([0,0,0,0,0,8])
+  expect(r.result.winner).toBe(5)
+})
+it('夺旗不能覆盖已占位置，队友可一起完成八种连线',()=>{
+  for (const line of lines) {
+    const r=game('flags',6)
+    const i=line[0]
+    const late=answer(r,'bot',i)
+    hit(r,'a',i)
+    expect(acceptMove(r,late,201)).toBe(false)
+    for (const [j,key] of [[1,'b'],[2,'d']]) hit(r,key,targets(r,key).findIndex(t=>t.index===line[j]))
+    expect(r.result).toMatchObject({winner:0,line})
+  }
+})
+it('夺旗电脑先占中心，能挡线和优先取胜',()=>{
+  const r=game('flags')
+  expect(botTarget(r).index).toBe(4)
+  hit(r);hit(r)
+  expect(botTarget(r).index).toBe(2)
+  hit(r,'bot',1);hit(r,'bot',1)
+  expect(botTarget(r).index).toBe(5)
+})
+it('同时到时按比分判定，平局不强判胜负，结算不重复',()=>{
+  for (const id of ['tug','flags','blitz']) {
+    const r=game(id)
+    hit(r);hit(r,'bot')
+    decide(r,r.end+10)
+    expect(r.result).toEqual({winner:null,reason:'时间到',at:r.end})
+    const s=game(id)
+    hit(s,'bot')
+    decide(s,s.end)
+    decide(s,s.end+100)
+    expect(s.result.winner).toBe(1)
+  }
+})
+it('英文题库每题都有释义，九宫格不重复，题库用尽可循环',()=>{
+  const r=game('tug')
+  const first=answer(r).word
+  for (let i=0;i<r.deck.length;i++) {
+    expect(answer(r).meaning).toMatch(/[\u4e00-\u9fff]/)
+    hit(r);hit(r,'bot')
+  }
+  expect(answer(r).word).toBe(first)
+  expect(new Set(targets(game('flags'),'a').map(t=>t.word)).size).toBe(9)
+})
+
+it('九宫格词条互不重复，打出短词不会提前提交长词',()=>{
+  for (const pool of Object.values(duelWords)) {
+    expect(new Set(pool).size).toBe(pool.length)
+    expect(pool.some(a=>pool.some(b=>a!==b && b.startsWith(a)))).toBe(false)
+  }
+})
+it('夺旗提示按双方视角区分连线和封堵，同一格可取胜时优先连线',()=>{
+  const cells=[0,0,null,null,1,1,null,null,null]
+  expect(flagOpportunities(cells,0)).toMatchObject({2:'连线',3:'封堵'})
+  expect(flagOpportunities(cells,1)).toMatchObject({2:'封堵',3:'连线'})
+  cells[3]=1
+  cells[4]=null
+  cells[8]=1
+  expect(flagOpportunities(cells,0)[2]).toBe('连线')
+})

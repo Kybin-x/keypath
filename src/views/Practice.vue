@@ -1,4 +1,5 @@
 <script setup>
+import { checkedText, textLanguage } from '../lib/textLanguage'
 import PageHeading from '../components/PageHeading.vue'
 import { ref, computed, onMounted } from 'vue'
 import {
@@ -56,8 +57,8 @@ async function loadTexts() {
     const { data } = await supabase.from('texts').select('*').order('created_at')
     if (data?.length) {
       // 数据库已按会话、所属班级及共享范围筛选。
-      texts.value = data.filter(t => t.source === 'builtin')
-      myTexts.value = data.filter(t => t.source === 'user' && t.owner_id === user.user?.id)
+      texts.value = data.filter(t => t.source === 'builtin').map(checkedText)
+      myTexts.value = data.filter(t => t.source === 'user' && t.owner_id === user.user?.id).map(checkedText)
       return
     }
   }
@@ -77,7 +78,7 @@ function startDrill(d) {
   phase.value = 'typing'
 }
 function startText(t) {
-  current.value = { title: t.title, content: t.content, id: t.id, lang: t.lang }
+  current.value = { title: t.title, content: t.content, id: t.id, lang: textLanguage(t) }
   phase.value = 'typing'
 }
 
@@ -210,7 +211,8 @@ async function loadDocx(file) {
 
 async function saveCustom(andStart) {
   if (!customContent.value.trim()) return message.warning('请输入文稿内容')
-  const t = { title: customTitle.value.trim() || '自定义文稿', content: customContent.value.trim(), lang: customLang.value }
+  const t = checkedText({ title: customTitle.value.trim() || '自定义文稿', content: customContent.value.trim(), lang: customLang.value })
+  if (t.lang !== customLang.value) message.info('正文没有汉字，已按实际内容调整文稿语言')
   if (user.isLogin && (await dbAvailable())) {
     const { data, error } = await supabase.from('texts')
       .insert({ ...t, source: 'user', owner_id: user.user.id, difficulty: 1 }).select().single()

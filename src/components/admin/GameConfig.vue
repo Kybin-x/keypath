@@ -16,6 +16,10 @@ const failed = ref(false)
 const textOptions = computed(() => props.texts.filter(t => t.source === 'builtin')
   .map(t => ({ label: t.title, value: t.id })))
 const tips = {
+  arcade: '单人三关共用倒计时，电脑出招逐关加快。双人对战限时结束时按剩余体力判胜。',
+  tug: '蓝橙两队比拼正确词数。领先达到目标立即获胜，电脑间隔只影响单人陪练。',
+  blitz: '每四题有一颗双倍金星。先达到目标者获胜，电脑间隔只影响单人陪练。',
+  flags: '抢占九宫格，三旗连线立即获胜。限时结束比占格数，电脑间隔只影响单人陪练。',
   space: '速度越高、生成间隔越短，击落敌机的难度越大。',
   race: '陪练速度只影响单人赛。指定文稿同时用于单人和多人赛，学生需有文稿阅读权限。',
   reef: '每个单词可获得一颗珍珠。降低提示扣分，鼓励初学者尝试拼写。',

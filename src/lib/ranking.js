@@ -48,6 +48,8 @@ const compare = {
 }
 
 export function buildRanking({ users, records, board, period, lang, metric, classId, game, task, now }) {
+  // 进步榜始终比较中文，不能沿用其他榜单的英文或全语言筛选。
+  const track = board === 'progress' ? 'zh' : lang
   const students = new Map(users.filter(u => u.role === 'student' && (board !== 'class' || (classId && u.class_id === classId))).map(u => [u.id,u]))
   const best = new Map()
   const progress = new Map()
@@ -73,8 +75,8 @@ export function buildRanking({ users, records, board, period, lang, metric, clas
       if (!old || order(entry,old) < 0) best.set(id,entry)
       continue
     }
-    if (!eligible(r) || (lang !== 'all' && lang !== r.lang)) continue
-    const speed = speedOf(r,lang)
+    if (!eligible(r) || (track !== 'all' && track !== r.lang)) continue
+    const speed = speedOf(r,track)
     if (board === 'progress') {
       if (time < previous) continue
       const item = progress.get(id) || {user, sum:0, count:0, before:0, samples:0}

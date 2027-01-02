@@ -103,7 +103,7 @@ onBeforeUnmount(() => { disposed = true; clearInterval(popTimer); clearInterval(
 </script>
 
 <template>
-  <GameShell game="mole" title="打地鼠 MoleType" :score="score" :state="state" :extra="`⏱ ${timeLeft}s`" @restart="start">
+  <GameShell :level="1+Math.floor(hits/6)" game="mole" title="打地鼠 MoleType" :score="score" :state="state" :extra="`⏱ ${timeLeft}s`" @restart="start">
     <template #setup>
       <n-space vertical align="center">
         <n-radio-group v-model:value="mode">
@@ -117,7 +117,7 @@ onBeforeUnmount(() => { disposed = true; clearInterval(popTimer); clearInterval(
     </template>
     <template #over><p>命中 {{ hits }} 只地鼠</p></template>
 
-    <div class="field">
+    <div class="field world-stage">
       <div class="grid">
         <div v-for="h in holes" :key="h.i" class="hole">
           <div v-if="h.mole" class="mole" :class="{ bonk: h.bonk }">

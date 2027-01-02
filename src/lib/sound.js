@@ -54,6 +54,9 @@ export function playFx(name) {
     switch (name) {
       case 'win': [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => blip({ freq: f, dur: 0.15, type: 'triangle', gain: 0.1 }), i * 120)); break
       case 'lose': [400, 320, 240].forEach((f, i) => setTimeout(() => blip({ freq: f, dur: 0.2, type: 'sawtooth', gain: 0.08 }), i * 150)); break
+      case 'punch': noise(.055,.09); blip({freq:220,dur:.14,type:'triangle',gain:.16,slide:-165}); break
+      case 'power': noise(.18,.07); blip({freq:175,dur:.36,type:'triangle',gain:.18,slide:970}); break
+      case 'knockout': noise(.32,.13); blip({freq:320,dur:.55,type:'sine',gain:.22,slide:-270}); break
       case 'boom': noise(0.4, 0.2); blip({ freq: 90, dur: 0.4, type: 'sawtooth', gain: 0.15, slide: -50 }); break
       case 'pop': blip({ freq: 700, dur: 0.07, type: 'triangle', gain: 0.09, slide: 500 }); break
       case 'tick': blip({ freq: 1000, dur: 0.03, type: 'sine', gain: 0.05 }); break

@@ -106,7 +106,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer) })
 </script>
 
 <template>
-  <GameShell game="reef" title="深海寻珠" :score="score" :state="state" @restart="start"
+  <GameShell :level="Math.min(3,1+Math.floor(pearls*3/total))" game="reef" title="深海寻珠" :score="score" :state="state" @restart="start"
     :extra="state === 'ready' ? '' : '珍珠 ' + pearls + ' / ' + total">
     <template #setup>
       <h2>看中文，拼英文</h2>
@@ -114,7 +114,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer) })
       <p>每词 25 分，提示一次扣 {{ settings.hintCost }} 分，输错一次扣 2 分，最低得 5 分。不限时，可以慢慢想。</p>
       <n-button type="primary" size="large" :loading="loading" @click="start">开始潜水</n-button>
     </template>
-    <div class="reef" @click="input?.focus()">
+    <div class="reef world-stage" @click="input?.focus()">
       <div aria-hidden="true" class="bubbles">
         <i v-for="i in 16" :key="i" :style="{left:i*37%100+'%', animationDelay: -i*.7+'s'}" />
       </div>

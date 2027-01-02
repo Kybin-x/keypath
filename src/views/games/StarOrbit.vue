@@ -86,7 +86,7 @@ onBeforeUnmount(() => { clearTimeout(timer); window.removeEventListener('keydown
 </script>
 
 <template>
-  <GameShell game="orbit" title="星图记忆" :state="state" :score="score" :extra="state === 'ready' ? '' : '第 ' + stage + ' / ' + settings.stages + ' 关'" @restart="start">
+  <GameShell :level="stage" game="orbit" title="星图记忆" :state="state" :score="score" :extra="state === 'ready' ? '' : '共 ' + settings.stages + ' 关'" @restart="start">
     <template #setup>
       <img width="72" src="/art/icons/orbit.webp" alt="">
       <h2>记住星星亮起的顺序</h2>
@@ -94,7 +94,7 @@ onBeforeUnmount(() => { clearTimeout(timer); window.removeEventListener('keydown
       <p>共 {{ settings.stages }} 关，猜错会消耗一颗心。保留的心越多，过关得分越高。</p>
       <n-button type="primary" size="large" @click="start">开始记忆</n-button>
     </template>
-    <div class="sky">
+    <div class="sky world-stage">
       <div class="lives">{{ '♥ '.repeat(hearts) }}{{ '♡ '.repeat(settings.lives - hearts) }}</div>
       <h2 aria-live="polite">{{ hint }}</h2>
       <svg class="map" viewBox="0 0 284 64" aria-hidden="true">

@@ -49,7 +49,7 @@ it('词库只写修改项，保留原 ID，重试复用新增 ID', () => {
   expect(plan()).toEqual(diff)
 })
 it('所有游戏均有配置，损坏的参数回退，修改单款保留其他游戏及旧版字段', () => {
-  expect(games).toHaveLength(9)
+  expect(games).toHaveLength(13)
   for (const {id} of games) {
     for (const f of gameFields[id]) expect(gameSettings(id)[f.key]).toBe(f.initial)
   }

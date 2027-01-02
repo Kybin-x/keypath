@@ -1,4 +1,5 @@
 <script setup>
+import { checkTaskLanguages, taskRecordLanguage } from '../lib/textLanguage'
 import PageHeading from '../components/PageHeading.vue'
 // 学生端任务列表
 import { ref, onMounted, onBeforeUnmount, computed } from 'vue'
@@ -31,7 +32,7 @@ onMounted(async () => {
     const ids = (ts || []).map(t => t.task_id)
     if (ids.length) {
       const { data } = await supabase.from('tasks').select('*, texts(title,lang)').in('id', ids).neq('status', 'draft').order('deadline', { ascending: false })
-      tasks.value = data || []
+      tasks.value = await checkTaskLanguages(supabase,data || [])
       myRecords.value = await fetchAllRows(() => supabase.from('task_records').select('*').eq('student_id', uid).in('task_id', ids).order('submitted_at').order('id'))
     }
   } catch (e) { message.error('读取任务成绩失败：' + e.message) }
@@ -40,10 +41,11 @@ onMounted(async () => {
 
 function recsFor(id) { return myRecords.value.filter(r => r.task_id === id) }
 function bestFor(id) {
-  const rule = tasks.value.find(t => t.id === id)?.score_rule
+  const selected = tasks.value.find(t => t.id === id)
   const rs = recsFor(id)
   if (!rs.length) return null
-  return rs.reduce((a, b) => preferRecord(b, a, rule) ? b : a)
+  const best = rs.reduce((a, b) => preferRecord(b, a, selected?.score_rule) ? b : a)
+  return taskRecordLanguage(best,selected?.texts?.lang)
 }
 function isActive(t) {
   return taskState(t, now.value) === 'active'

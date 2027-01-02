@@ -2,14 +2,23 @@
 import PageHeading from '../components/PageHeading.vue'
 import { computed, onMounted, ref } from 'vue'
 import { NCard, NButton } from 'naive-ui'
+import { useRouter } from 'vue-router'
+import { gameForCode } from '../lib/duel'
 import { games } from '../data/games'
 import { useUserStore } from '../stores/user'
 import { supabase } from '../lib/supabase'
 
 const user = useUserStore()
+const router = useRouter()
+const code = ref('')
+const room = computed(()=>code.value.trim().toUpperCase())
+const selected = computed(()=>gameForCode(room.value) || (/^[A-Z0-9]{4}$/.test(room.value) ? 'race' : null))
+function enter() {
+  if (selected.value) router.push({path:'/games/'+selected.value,query:{room:room.value}})
+}
 const skill = ref('全部')
 const filters = ['全部', ...new Set(games.map(g => g.skill))]
-const visible = computed(() => games.filter(g => skill.value === '全部' || g.skill === skill.value))
+const visible = computed(() => games.filter(g => skill.value === '全部' || g.skill === skill.value || (skill.value==='同学 PK' && g.id==='race')))
 const best = ref({})
 onMounted(async () => {
   if (!user.isLogin) return
@@ -29,6 +38,13 @@ onMounted(async () => {
       <button v-for="f in filters" :key="f" :aria-pressed="skill === f" @click="skill = f">{{ f }}</button>
       <span>{{ user.isLogin ? '个人最佳取最近 100 局' : '登录后可保存游戏成绩' }}</span>
     </div>
+    <form v-if="['全部','同学 PK'].includes(skill)" @submit.prevent="enter">
+      <div><h3>同学 PK</h3>选游戏开房，或输入同学分享的房间码</div>
+      <div class="join">
+        <input v-model="code" aria-label="房间码" maxlength="6" autocomplete="off" placeholder="4 位或 6 位房间码"/>
+        <n-button attr-type="submit" type="primary" :disabled="!selected">前往对战</n-button>
+      </div>
+    </form>
     <div class="catalog">
       <router-link v-for="g in visible" :key="g.id" :to="'/games/' + g.id" :style="{ '--ink': g.color }">
         <n-card class="game-card" content-style="padding:0; display:flex; flex-direction:column" hoverable>
@@ -39,7 +55,7 @@ onMounted(async () => {
           <div class="copy">
             <h3>{{ g.name }}</h3>
             <p>{{ g.desc }}</p>
-            <footer><span>{{ best[g.id] != null ? '个人最佳 ' + best[g.id] + ' 分' : '' }}</span>去挑战 →</footer>
+            <footer><span>{{ best[g.id] != null ? '个人最佳 ' + best[g.id] + ' 分' : '' }}</span>{{ g.skill==='同学 PK' || g.id==='race' ? '邀请同学' : '去挑战' }} →</footer>
           </div>
         </n-card>
       </router-link>
@@ -54,6 +70,11 @@ a { color:inherit; display:flex; text-decoration: none; }
 .filters button { border-radius: 9px; background: var(--kp-surface); color: inherit; font: inherit; border: 1px solid var(--kp-line); padding: 6px 16px; cursor: pointer; }
 .filters button[aria-pressed=true] { background: var(--kp-primary); color: var(--kp-on-primary); }
 .filters span { margin-left: auto; opacity: .72; font-size: 13px; }
+form,.join { display:flex; align-items:center; gap:10px; }
+form { justify-content:space-between; flex-wrap:wrap; padding:14px 18px; background:var(--kp-surface); color:var(--kp-muted); border:1px solid var(--kp-line); border-radius:16px; margin-bottom:18px; }
+form h3 { color:var(--kp-text); }
+.join { max-width:100%; }
+input { text-transform:uppercase; border:1px solid var(--kp-line); border-radius:9px; padding:8px 12px; min-width:0; background:var(--kp-subtle); font:inherit; color:var(--kp-text); outline-color:var(--kp-primary); }
 .catalog { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
 .game-card { overflow: hidden; transition: transform .2s; }
 a:hover .game-card { transform: translateY(-3px); border-color: var(--ink); }

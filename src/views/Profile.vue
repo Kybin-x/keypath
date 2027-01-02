@@ -1,4 +1,5 @@
 <script setup>
+import { checkRecordLanguages } from '../lib/textLanguage'
 import { eligible, speedLabel, speedOf, speedUnit } from '../lib/ranking'
 import { fetchAllRows } from '../lib/pagination'
 import AchievementBadge from '../components/AchievementBadge.vue'
@@ -43,15 +44,16 @@ onMounted(async () => {
   try {
     const uid = user.user.id
     const [t, l, a, m, c, me] = await Promise.all([
-      fetchAllRows(() => supabase.from('task_records').select('*, tasks(title)').eq('student_id', uid).order('submitted_at').order('id')),
+      fetchAllRows(() => supabase.from('task_records').select('*, tasks(title,text_id)').eq('student_id', uid).order('submitted_at').order('id')),
       fetchAllRows(() => supabase.from('practice_logs').select('*').eq('user_id', uid).order('created_at').order('id')),
       supabase.from('achievements').select('*').order('sort'),
       supabase.from('user_achievements').select('*').eq('user_id', uid),
       supabase.from('checkins').select('*').eq('user_id', uid),
       supabase.from('users').select('created_at').eq('id', uid).maybeSingle(),
     ])
-    taskRecs.value = t
-    logs.value = l
+    const verified = await checkRecordLanguages(supabase,l,t)
+    taskRecs.value = verified.submissions
+    logs.value = verified.practice
     achievements.value = a.data || []
     myAch.value = m.data || []
     checkins.value = c.data || []

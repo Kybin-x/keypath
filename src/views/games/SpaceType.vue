@@ -148,7 +148,7 @@ onBeforeUnmount(() => { disposed = true; cancelAnimationFrame(raf); clearInterva
 </script>
 
 <template>
-  <GameShell game="space" title="太空射击 SpaceType" :score="score" :state="state" :extra="`关卡 ${level} ｜ ❤️ ${lives}`" @restart="start">
+  <GameShell :level="level" game="space" title="太空射击 SpaceType" :score="score" :state="state" :extra="`❤️ ${lives}`" @restart="start">
     <template #setup>
       <n-space vertical align="center">
         <n-radio-group v-model:value="mode">
@@ -161,7 +161,7 @@ onBeforeUnmount(() => { disposed = true; cancelAnimationFrame(raf); clearInterva
       </n-space>
     </template>
 
-    <div ref="arena" class="space" :style="{ width: '100%', maxWidth: W + 'px', height: H + 'px' }" @click="$el?.querySelector('#space-input')?.focus()">
+    <div ref="arena" class="space world-stage" :style="{ width: '100%', maxWidth: W + 'px', height: H + 'px' }" @click="$el?.querySelector('#space-input')?.focus()">
       <div v-for="e in enemies" :key="e.id" class="enemy" :style="{ left: e.x + 'px', top: e.y + 'px' }">
         <div class="ship"><i></i></div>
         <div class="word">
@@ -175,7 +175,11 @@ onBeforeUnmount(() => { disposed = true; cancelAnimationFrame(raf); clearInterva
         <div v-else-if="fx.type === 'boom'" class="boom" :style="{ left: fx.x + 'px', top: fx.y + 'px' }">💥</div>
         <div v-else class="float-fx" :class="fx.cls" :style="{ left: fx.x + 'px', top: fx.y + 'px' }">{{ fx.text }}</div>
       </template>
-      <img class="cannon" width="66" src="/art/icons/space.webp" alt="">
+      <div class="cannon" :class="{upgraded:level>=2}">
+        <img v-if="level>=3" class="escort" src="/art/icons/space.webp" alt=""/>
+        <img width="66" src="/art/icons/space.webp" alt="">
+        <img v-if="level>=3" class="escort" src="/art/icons/space.webp" alt=""/>
+      </div>
       <input id="space-input" class="game-input" @paste.prevent @drop.prevent autocapitalize="off" spellcheck="false" autocomplete="off" @input="onInput"
         @compositionstart="onCompStart" @compositionend="onCompEnd"
         :placeholder="mode === 'zh' ? '可使用中文输入法' : '在此输入敌机上的英文'" />
@@ -193,7 +197,9 @@ onBeforeUnmount(() => { disposed = true; cancelAnimationFrame(raf); clearInterva
 .word { background: rgba(4,12,45,.86); color: #fff; padding: 1px 8px; border-radius: 8px; font-weight: 700;
   font-family: 'JetBrains Mono', monospace; }
 .word .done { color: #34d399; }
-.cannon { position: absolute; bottom: 32px; left: 50%; transform: translateX(-50%); font-size: 34px; }
+.escort {width:31px}
+.upgraded {filter:drop-shadow(0 0 6px #ffcf30)}
+.cannon { white-space:nowrap;pointer-events:none;position: absolute; bottom: 32px; left: 50%; transform: translateX(-50%); font-size: 34px; }
 .laser { position: absolute; height: 3px; border-radius: 2px; transform-origin: left center; z-index: 2;
   background: linear-gradient(90deg, #fff, #22d3ee 30%, #a855f7); box-shadow: 0 0 8px #22d3ee;
   animation: laserfade .18s linear forwards; }

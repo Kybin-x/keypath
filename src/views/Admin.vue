@@ -1,4 +1,5 @@
 <script setup>
+import { checkedText, taskRecordLanguage, textLanguage } from '../lib/textLanguage'
 import { eligible, speedLabel, targetLabel } from '../lib/ranking'
 import AdminToolbar from '../components/admin/AdminToolbar.vue'
 import TeacherAccounts from '../components/admin/TeacherAccounts.vue'
@@ -51,7 +52,7 @@ async function loadAll() {
     ['班级', classes, () => supabase.from('classes').select('*').order('name')],
     ['学生', students, () => fetchAllRows(() => supabase.from('users').select('id, student_no, name, class_id, role').eq('role', 'student').order('student_no').order('id'))],
     ['教师', teachers, () => supabase.from('users').select('id, student_no, name, role, created_at').in('role', ['teacher', 'super']).order('created_at')],
-    ['文稿', texts, () => fetchAllRows(() => supabase.from('texts').select('*').order('created_at').order('id'))],
+    ['文稿', texts, async () => (await fetchAllRows(() => supabase.from('texts').select('*').order('created_at').order('id'))).map(checkedText)],
     ['任务', tasks, () => fetchAllRows(() => supabase.from('tasks').select('*').order('created_at', { ascending: false }).order('id'))],
     ['学生指派', taskStudents, () => fetchAllRows(() => supabase.from('task_students').select('task_id, student_id').order('task_id').order('student_id'))],
     ['任务成绩', records, () => fetchAllRows(() => supabase.from('task_records').select('*').order('submitted_at').order('id'))],
@@ -380,7 +381,7 @@ function editText(t) {
 async function saveText() {
   const f = textForm.value
   if (!f.title || !f.content) return message.warning('请填写标题和内容')
-  const fields = { title: f.title, content: f.content, lang: f.lang, difficulty: f.difficulty, category: f.category || '' }
+  const fields = { title: f.title, content: f.content, lang: textLanguage(f), difficulty: f.difficulty, category: f.category || '' }
   if (f.id) {
     const { error } = await supabase.from('texts').update(fields).eq('id', f.id)
     if (error) return message.error(error.message)
@@ -1095,7 +1096,7 @@ function taskTag(t) { return STATUS_TAG[taskStatus(t)] }
                 <tr v-for="(r, i) in taskDetailRecs" :key="r.id">
                   <td>{{ r.completed === false ? '—' : i + 1 }}</td><td>{{ r.stu?.student_no }}</td><td>{{ r.stu?.name }}</td>
                   <td>{{ classMap[r.stu?.class_id] }}</td>
-                  <td><b>{{ gradeLabel(r) }}</b></td><td><b>{{ speedLabel(r) }}</b></td><td>{{ r.accuracy }}%</td>
+                  <td><b>{{ gradeLabel(r) }}</b></td><td><b>{{ speedLabel(taskRecordLanguage(r,textLang.get(viewTask?.text_id))) }}</b></td><td>{{ r.accuracy }}%</td>
                   <td>{{ r.total_sec }}s</td><td>{{ r.errors }}</td>
                   <td style="font-size:12px">{{ new Date(r.submitted_at).toLocaleString('zh-CN') }}</td>
                 </tr>
@@ -1242,6 +1243,7 @@ function taskTag(t) { return STATUS_TAG[taskStatus(t)] }
         </n-space>
         <p style="margin:0;font-size:12px;opacity:.55">分类用于学生练习页快速筛选，如「课文」「专业术语」；下拉中直接输入文字并回车即可创建新分类</p>
         <n-input v-model:value="textForm.content" type="textarea" :rows="8" placeholder="文稿内容" />
+        <small v-if="textLanguage(textForm) !== textForm.lang">正文没有汉字，保存时将归为{{ LANGS.find(l => l.value === textLanguage(textForm))?.label }}。</small>
         <n-button type="primary" @click="saveText">保存</n-button>
       </n-space>
     </n-modal>

@@ -3,7 +3,12 @@ function field(key, label, initial, min, max, step = 1, unit = '') {
   return { key, label, initial, min, max, step, unit, precision: step < 1 ? 2 : 0 }
 }
 const duration = field('seconds', '每局时长', 60, 30, 180, 15, '秒')
+const bot = field('interval', '电脑答题间隔', 4, 1, 10, 1, '秒')
 export const gameFields = {
+  arcade: [{...duration,initial:120},bot],
+  tug: [duration,field('goal','获胜领先词数',5,2,15,1,'词'),bot],
+  blitz: [duration,field('goal','获胜星数',8,3,30,1,'颗'),bot],
+  flags: [duration,bot],
   space: [
     field('baseSpeed', '初始速度', 0.35, 0.1, 2, 0.05),
     field('speedIncrement', '每关速度增量', 0.12, 0, 1, 0.01),
@@ -39,6 +44,10 @@ export function mergeGame(config, id, values) {
 
 // 只替换难度相关参数，保留教师指定的竞速文稿。
 const presets = {
+  arcade: { easy:{seconds:180,interval:6}, hard:{seconds:90,interval:2} },
+  tug: { easy:{seconds:90, goal:3, interval:7}, hard:{seconds:45,goal:7,interval:2} },
+  blitz: { easy:{seconds:90,goal:5,interval:7}, hard:{seconds:45,goal:12,interval:2} },
+  flags: { easy:{seconds:90,interval:7}, hard:{seconds:30,interval:2} },
   space: {
     easy: { baseSpeed:0.15, speedIncrement:0.02, spawnBase:4500, levelScoreStep:100, maxLives:5 },
     hard: { baseSpeed:0.55, speedIncrement:0.16, spawnBase:1500, levelScoreStep:80, maxLives:2 },

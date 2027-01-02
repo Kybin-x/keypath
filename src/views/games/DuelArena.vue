@@ -1,0 +1,191 @@
+<script setup>
+import { computed, ref } from 'vue'
+import { useRoute } from 'vue-router'
+import { NButton, NRadioGroup, NRadioButton, useMessage } from 'naive-ui'
+import { games } from '../../data/games'
+import ArenaHero from './ArenaHero.vue'
+import DuelScene from './DuelScene.vue'
+import FocusButton from './FocusButton.vue'
+import {fighters,scenes,sceneIndex,heroIndex} from '../../lib/arcade'
+import { capacity, createDuel, duelCodes, isTeam, teamName } from '../../lib/duel'
+import { useDuelRoom } from '../../lib/duelRoom'
+import { getMuted, setMuted } from '../../lib/sound'
+import DuelPlay from './DuelPlay.vue'
+
+const props = defineProps({ game:String, settings:Object })
+const game = props.game
+const info = games.find(g=>g.id===game)
+const net = useDuelRoom(game,props.settings)
+const { key, room, code, busy, host, error, issue, me } = net
+const message = useMessage()
+const invite = ref(String(useRoute().query.room || '').toUpperCase())
+const name = ref(['蓝莓猫','闪电兔','星星狐','小海豹'][Math.floor(Math.random()*4)]+Math.floor(10+Math.random()*90))
+const lang = ref('zh')
+const muted = ref(getMuted())
+const solo = ref(null)
+const round = computed(()=>solo.value || net.match.value)
+const fight = game==='arcade'
+const hero = ref(0)
+const scene = ref(sceneIndex(game))
+const preview = computed(()=>fight ? [room.value?.players[0].hero ?? hero.value,room.value?.players[1]?.hero ?? (hero.value+1)%3] : [0,1])
+const rules = computed(()=>{
+  const {goal,seconds} = room.value?.settings || props.settings
+  if (fight) return seconds+' 秒'+(solo.value ? '内打通三关，每关恢复体力，电脑逐关加快。' : '内击败对手，时间到时剩余体力多的一方获胜。')
+  const target = {tug:'任一队领先 '+goal+' 词',blitz:'先集齐 '+goal+' 颗星',flags:'同队三旗连线'}[game]
+  return target+'即胜，'+seconds+' 秒后按'+({tug:'两队答对的总词数',blitz:'个人星数',flags:'两队旗数'})[game]+'决胜。'
+})
+function practice() {
+  solo.value = createDuel(game,[{key,hero:hero.value,name:name.value.trim() || '我'},{key:'bot',name:'小键 · 电脑'}],
+    lang.value,{...props.settings,scene:scene.value},net.now()+3000,String(Date.now()))
+}
+function exit() {
+  solo.value = null
+  net.leave()
+}
+async function copy(link) {
+  const value = link ? location.origin+location.pathname+'#/games/'+game+'?room='+code.value : code.value
+  try {
+    await navigator.clipboard.writeText(value)
+    message.success(link ? '已复制邀请链接' : '已复制房间码')
+  } catch { window.prompt('请手动复制',value) }
+}
+</script>
+
+<template>
+  <div class="arena">
+    <header>
+      <img :src="'/art/icons/'+game+'.webp'" alt=""/>
+      <div><h1>{{ info.name }}</h1><small>{{ fight ? '街机闯关 · 1v1 对战' : solo ? '电脑陪练' : isTeam(game) ? '组队对战 · 1v1 / 2v2 / 3v3' : '个人抢答 · 2–6 人' }}</small></div>
+      <div class="controls">
+        <FocusButton/>
+        <n-button size="small" quaternary @mousedown.prevent @click="muted=!muted; setMuted(muted)">{{ muted ? '开启音效' : '静音' }}</n-button>
+        <n-button v-if="room || solo || busy" size="small" @click="exit">{{ busy ? '取消连接' : solo ? (fight?'退出闯关':'退出陪练') : '退出房间' }}</n-button>
+        <n-button v-else size="small" @click="$router.push('/games')">返回大厅</n-button>
+      </div>
+    </header>
+
+    <DuelPlay v-if="round" :key="round.id" :round="round" :net="net" :bot-interval="solo ? settings.interval : 0"
+      :rules="rules" @again="solo ? practice() : net.rematch()" @exit="exit"/>
+    <div v-else class="split">
+      <section class="brief">
+
+        <DuelScene :game="game" :scene="room?.settings.scene ?? scene" :heroes="preview"/>
+        <div class="detail">
+          <h2>{{ {arcade:'打对出招，蓄力绝杀',tug:'齐心协力，拉过终点',blitz:'同题竞速，抢先摘星',flags:'选词占格，三旗连线'}[game] }}</h2>
+          <p v-if="fight">每打对一个词普攻 10 点，第 4 击自动放大招。单人 {{settings.seconds}} 秒内连闯三关，过关恢复体力并升级装备。</p>
+          <p v-else>{{ info.desc }}{{ game==='blitz' ? '每 4 题出现一颗双倍星。' : '按进房顺序交替加入蓝橙两队。' }}</p>
+          <template v-if="!room">
+            <strong>开局场景</strong>
+            <div class="maps">
+              <button v-for="(place,i) in scenes" :key="place.art" :aria-pressed="scene===i" :disabled="busy" @click="scene=i">
+                <img :src="'/art/'+place.art+'.webp'" alt=""/>{{ place.name }}
+              </button>
+            </div>
+          </template>
+          <p v-else>{{ scenes[room.settings.scene ?? scene].name }} · {{rules}}</p>
+        </div>
+      </section>
+      <section v-if="!room" class="panel">
+        <h2>{{ invite ? '加入同学的对战' : '发起对战' }}</h2>
+        <div v-if="fight" class="pick">
+          <div class="heroes">
+            <button v-for="(f,i) in fighters" :key="i" :aria-pressed="hero===i" :disabled="busy" @click="hero=i">
+              <ArenaHero :hero="i" still/>{{ f.name }}
+            </button>
+          </div>
+          <small>{{ fighters[hero].skill }} · {{ fighters[hero].desc }}</small>
+        </div>
+        <small v-else>{{ rules }}</small>
+        <label>对战昵称<input v-model="name" maxlength="10" placeholder="取个昵称吧" autocomplete="off" :disabled="busy"/></label>
+        <form @submit.prevent="net.connect(false,invite,name,lang,hero,scene)">
+          <input v-model="invite" aria-label="房间码" maxlength="6" :placeholder="'房间码 · '+duelCodes[game]+' 加 5 位数字'" autocomplete="off" :disabled="busy"/>
+          <n-button type="primary" attr-type="submit" :disabled="busy || !invite.trim()">加入房间</n-button>
+        </form>
+        <small>房主选择语言与场景，持码可加入。请使用昵称。</small>
+        <hr/>
+        <div class="row">开局语言
+          <n-radio-group v-model:value="lang" :disabled="busy">
+            <n-radio-button value="zh">中文</n-radio-button><n-radio-button value="en">英文</n-radio-button>
+          </n-radio-group>
+        </div>
+        <div class="actions">
+          <n-button type="primary" :disabled="busy" @click="net.connect(true,'',name,lang,hero,scene)">创建房间</n-button>
+          <n-button :disabled="busy" @click="practice">{{fight?'单人闯关':'电脑陪练'}}</n-button>
+        </div>
+        <small v-if="busy">正在连接房间…</small>
+        <span v-if="error" role="alert">{{ error }}</span>
+      </section>
+      <section v-else class="panel">
+        <div class="row"><strong>{{ host ? '邀请同学' : '等待开局' }}</strong><small>{{ room.lang==='zh' ? '中文' : '英文' }} · {{ room.players.length }} / {{ capacity(game) }} 人</small></div>
+        <div class="row ticket">
+          <button title="复制房间码" @click="copy(false)">{{ code }}</button>
+          <n-button size="small" @click="copy(true)">复制邀请链接</n-button>
+        </div>
+        <div v-for="(p,i) in room.players" :key="p.key" class="player">
+          <b :class="isTeam(game) && i%2 ? 'orange':'blue'">{{ isTeam(game) ? teamName(i%2) : fight ? fighters[heroIndex(p.hero)].name : i+1+' 号' }}</b>
+          <strong>{{ p.name }}{{ p.key===key ? '（我）' : '' }}</strong>
+          <small>{{ p.key===room.owner ? '房主' : p.ready ? '已准备' : '未准备' }}</small>
+        </div>
+        <span v-if="room.notice" role="alert">{{ room.notice }}</span>
+        <small>{{ issue || '全员就绪，房主可以开始了' }}</small>
+        <n-button v-if="host" type="primary" :disabled="!!issue" @click="net.start">开始对战</n-button>
+        <n-button v-else type="primary" @click="net.ready">{{ me.ready ? '取消准备' : '准备' }}</n-button>
+      </section>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.arena {max-width:1040px;margin:auto;color:var(--kp-text);container-type:inline-size}
+header,.row,form,.controls,.player,.actions {display:flex;align-items:center;gap:10px}
+header {margin-bottom:18px;flex-wrap:wrap}
+header img {width:56px;border-radius:14px}
+.controls,.player small {margin-left:auto}
+h1,h2,p {margin:0}
+h1 {font-size:24px;line-height:1.3}
+h2 {font-size:20px}
+small,p {color:var(--kp-muted);font-size:13px}
+p {font-size:15px;margin:8px 0 12px}
+.split {display:grid;grid-template-columns:1.15fr 1fr;gap:20px;align-items:stretch}
+section {border-radius:20px;overflow:hidden;background:var(--kp-surface);border:1px solid var(--kp-line)}
+.brief {display:flex;flex-direction:column}
+.detail {margin:auto 0;flex:1;display:flex;flex-direction:column;justify-content:center}
+.detail strong {margin-top:auto}
+.maps,.heroes {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-top:8px}
+.heroes {grid-template-columns:repeat(3,minmax(0,1fr));margin:0 0 5px}
+.maps img {width:100%;aspect-ratio:1.6;display:block;border-radius:7px;object-fit:cover;margin-bottom:4px}
+.heroes svg {height:56px;margin:auto}
+button[aria-pressed] {border:2px solid transparent;cursor:pointer;border-radius:11px;padding:4px;background:var(--kp-subtle);color:inherit;font:600 13px/1.6 system-ui}
+button[aria-pressed=true] {border-color:var(--kp-primary);background:color-mix(in srgb,var(--kp-primary) 10%,transparent);color:var(--kp-primary)}
+button[aria-pressed]:hover {border-color:var(--kp-primary)}
+
+.detail,.panel {padding:clamp(15px,2.4cqw,26px)}
+.panel {display:flex;flex-direction:column;justify-content:space-between;gap:14px;min-width:0}
+hr {margin:3px 0;border:0;border-top:1px solid var(--kp-line)}
+label {font-weight:600}
+input {box-sizing:border-box;min-width:0;width:100%;border:1px solid var(--kp-line);background:var(--kp-subtle);border-radius:10px;font:inherit;color:inherit;padding:9px 12px;outline-color:var(--kp-primary)}
+label input {margin-top:6px;font-weight:400}
+form input {text-transform:uppercase}
+form + small {margin-top:-7px}
+.row {justify-content:space-between;flex-wrap:wrap}
+.actions>* {flex:1}
+.actions :deep(.n-button),form :deep(.n-button) {height:42px}
+.ticket {background:var(--kp-subtle);padding:11px;border-radius:14px}
+button[title] {background:none;border:0;font:bold 26px monospace;letter-spacing:3px;color:inherit;cursor:pointer}
+.player strong {overflow-wrap:anywhere;flex:1}
+.player b {font-size:12px;padding:4px 9px;border-radius:7px}
+.blue {background:#dfedff;color:#19539d}
+.orange {background:#ffead9;color:#a14000}
+[role=alert] {color:#d34c42}
+@container(max-width:740px){
+  .split {grid-template-columns:minmax(0,1fr);gap:12px}
+  .brief .scene {max-height:220px;width:100%;max-width:440px;align-self:center;border-radius:12px}
+  .detail {padding:12px;width:100%;box-sizing:border-box}
+  .detail h2 {display:none}
+  p {font-size:13px;margin:0 0 6px}
+  .panel {gap:10px}
+  .maps button {font-size:12px;padding:2px}
+  .heroes svg {height:42px}
+}
+@container(max-width:510px){ header img {width:42px}header {gap:6px} .controls {gap:4px} .maps {gap:3px} .maps button {font-size:11px} }
+</style>

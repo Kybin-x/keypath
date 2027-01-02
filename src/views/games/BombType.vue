@@ -77,7 +77,6 @@ function onKeydown(e) {
         const r = bomb.getBoundingClientRect()
         confetti({ count: 36, spread: 0.7, x: (r.left + r.width / 2) / window.innerWidth, y: (r.top + r.height / 2) / window.innerHeight })
       }
-      message.success(`💣 第 ${level.value - 1} 关拆除成功！`, { duration: 900 })
       genCode()
     }
   } else {
@@ -104,7 +103,7 @@ onBeforeUnmount(() => { disposed = true; clearInterval(timer) })
 </script>
 
 <template>
-  <GameShell game="bomb" title="拆弹游戏 BombType" :score="score" :state="state" :extra="`第 ${level} 关`" @restart="start">
+  <GameShell :level="level" game="bomb" title="拆弹游戏 BombType" :score="score" :state="state" @restart="start">
     <template #setup>
       <n-space vertical align="center">
         <p style="opacity:.6">在引线烧完前打出拆弹密码！打错字符引线会加速缩短。</p>
@@ -113,7 +112,7 @@ onBeforeUnmount(() => { disposed = true; clearInterval(timer) })
     </template>
     <template #over><p>坚持到了第 {{ level }} 关 💥</p></template>
 
-    <div class="bomb-area" tabindex="0" @keydown="onKeydown" id="bomb-input">
+    <div class="bomb-area world-stage" tabindex="0" @keydown="onKeydown" id="bomb-input">
       <div class="bomb" :class="{ danger: fuse < 30 && !exploded, exploded }"><span v-if="exploded">💥</span><img v-else width="120" src="/art/icons/bomb.webp" alt=""></div>
       <div class="fuse-bar">
         <div class="fuse-fill" :style="{ width: fuse + '%' }" :class="{ danger: fuse < 30 }"></div>

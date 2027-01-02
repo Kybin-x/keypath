@@ -2,13 +2,14 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 import { useUserStore } from './stores/user'
 import { sessionToken } from './lib/session'
 
+import { duelCodes } from './lib/duel'
 import { gameSettings } from './lib/gameConfig'
 import { supabase } from './lib/supabase'
 
 // 进入游戏时获取本局配置，断网时可用默认值继续练习。
 function configuredGame(id, component) {
   return {
-    path: '/games/' + id, component, props: route => ({ settings: route.meta.settings }),
+    path: '/games/' + id, component, props: route => ({ settings: route.meta.settings, ...(duelCodes[id] ? { game:id } : {}) }),
     async beforeEnter(to) {
       const controller = new AbortController()
       const timeout = setTimeout(() => controller.abort(), 4000)
@@ -27,6 +28,7 @@ const routes = [
   { path: '/login', component: () => import('./views/Login.vue') },
   { path: '/practice', component: () => import('./views/Practice.vue') },
   { path: '/games', component: () => import('./views/Games.vue') },
+  ...Object.keys(duelCodes).map(id => configuredGame(id, () => import('./views/games/DuelArena.vue'))),
   configuredGame('reef', () => import('./views/games/PearlDive.vue')),
   configuredGame('garden', () => import('./views/games/GlowGarden.vue')),
   configuredGame('orbit', () => import('./views/games/StarOrbit.vue')),

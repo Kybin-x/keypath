@@ -93,7 +93,7 @@ onBeforeUnmount(() => { disposed = true; clearInterval(timer) })
 </script>
 
 <template>
-  <GameShell game="garden" title="萤火花园" :state="state" :score="score" :extra="state === 'ready' ? '' : '剩余 ' + seconds + ' 秒'" @restart="start">
+  <GameShell :level="1+Math.floor(flowers/5)" game="garden" title="萤火花园" :state="state" :score="score" :extra="state === 'ready' ? '' : '剩余 ' + seconds + ' 秒'" @restart="start">
     <template #setup>
       <h2>用 {{ settings.seconds }} 秒种一座花园</h2>
       <p>输入完整词语，花朵就会绽放。连续拼对有额外奖励，打错后从当前字继续。</p>
@@ -103,7 +103,7 @@ onBeforeUnmount(() => { disposed = true; clearInterval(timer) })
       </n-radio-group>
       <p><n-button type="primary" size="large" :loading="loading" @click="start">开始种花</n-button></p>
     </template>
-    <div class="garden" @click="input?.focus()">
+    <div class="garden world-stage" @click="input?.focus()">
       <div class="bar" :style="{ width: seconds / settings.seconds * 100 + '%' }"></div>
       <div>已开花 {{ flowers }} 朵　·　连续 {{ combo }} 词</div>
       <div class="word"><span>{{ typed }}</span>{{ word.slice(typed.length) }}</div>
