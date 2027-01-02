@@ -92,6 +92,7 @@ const closed = computed(() => tasks.value.filter(t => taskState(t, now.value) ==
 </template>
 
 <script>
+import { gameSummary,goals } from '../lib/gameTasks'
 // 内联子组件：任务卡片列表
 import { speedLabel, targetLabel } from '../lib/ranking'
 import { gradeLabel, preferRecord } from '../lib/taskGrade'
@@ -112,19 +113,19 @@ const TaskList = defineComponent({
             h('div', [
               h('div', { style: 'font-weight:700;font-size:16px' }, [
                 t.title + ' ',
-                h(Tag, { size: 'tiny', round: true }, () => `${Math.round(t.duration_sec / 60)} 分钟 · 满分 ${targetLabel(t.target_cpm,t.texts?.lang || best?.lang)}`),
+                h(Tag, { size: 'tiny', round: true }, () => t.game_config ? gameSummary(t.game_config) : `${Math.round(t.duration_sec / 60)} 分钟 · 满分 ${targetLabel(t.target_cpm,t.texts?.lang || best?.lang)}`),
               ]),
               h('div', { class: 'task-details' }, [
-                h('span', '文稿：' + (t.texts?.title || '—')),
+                h('span', t.game_config ? t.game_config.title+' · '+goals(t.game_config) : '文稿：' + (t.texts?.title || '—')),
                 h('span', props.remain(t)),
                 h('span', `已提交 ${n} 次`),
               ]),
               t.note ? h('div', { class: 'task-note' }, t.note) : null,
               best ? h('div', { style: 'font-size:14px;margin-top:6px;color:var(--kp-primary);font-weight:600' },
-                `任务成绩：${gradeLabel(best)} · ${speedLabel(best)} · ${best.accuracy}%`) : null,
+                t.game_config?gradeLabel(best)+' · 准确率 '+best.accuracy+'%':`任务成绩：${gradeLabel(best)} · ${speedLabel(best)} · ${best.accuracy}%`) : null,
             ]),
             props.active && (t.allow_retry || n === 0)
-              ? h(RouterLink, { to: `/tasks/${t.id}/run` }, () => h(Btn, { type: 'primary', size: 'small' }, () => n ? '再练一次' : '开始任务'))
+              ? h(RouterLink, { to: `/tasks/${t.id}/run` }, () => h(Btn, { type: 'primary', size: 'small' }, () => t.game_config?(n?'再挑战':'开始游戏'):n ? '再练一次' : '开始任务'))
               : null,
           ]))
       })

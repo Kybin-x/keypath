@@ -1,4 +1,6 @@
 <script setup>
+import { useGameAssignment, hitAccuracy, reachedGoal } from '../../lib/gameAssignment'
+
 import { gameSettings } from '../../lib/gameConfig'
 // 💣 拆弹游戏：限时打出正确字符序列；打错引线缩短；多关卡递增
 import { ref, onBeforeUnmount, computed } from 'vue'
@@ -79,6 +81,7 @@ function onKeydown(e) {
     if (pos.value >= code.value.length) {
       // 拆弹成功，下一关
       score.value += level.value * 50 + Math.round(fuse.value)
+      if (reachedGoal(assignment, score.value, hits.value, misses.value)) return gameOver(true)
       level.value++
       fuse.value = Math.min(100, fuse.value + settings.refill)
       playFx('win')
@@ -102,14 +105,20 @@ async function explode() {
   playFx('boom')
   await new Promise(r => setTimeout(r, 700))  // 先看爆炸动画再结算
   if (disposed) return
+  return gameOver(false)
+}
+async function gameOver(won) {
+  clearInterval(timer)
   state.value = 'over'
-  playFx('lose')
+  playFx(won ? 'win' : 'lose')
   const dur = (Date.now() - startedAt.value) / 1000
-  const acc = hits.value + misses.value ? Math.round(hits.value / (hits.value + misses.value) * 1000) / 10 : 100
+  const acc = hitAccuracy(hits.value,misses.value)
+  if(assignment)return assignment.finish(score.value,{accuracy:acc,errors:misses.value,durationSec:dur})
   const { unlocked } = await saveLog({ kind: 'game', game: 'bomb', result: { score: score.value, accuracy: acc, durationSec: dur, activeSec: dur } })
   unlocked.forEach(a => message.info(`${a.icon} 解锁成就：${a.title}`))
 }
 onBeforeUnmount(() => { disposed = true; clearInterval(timer) })
+const assignment=useGameAssignment((g,row)=>{ material.value=row; start() },score)
 </script>
 
 <template>

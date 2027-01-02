@@ -1,4 +1,6 @@
 <script setup>
+import { useGameAssignment } from '../../lib/gameAssignment'
+
 import MaterialPicker from '../../components/MaterialPicker.vue'
 import { useUserStore } from '../../stores/user'
 import { duelMaterial,textAdventure } from '../../lib/materials'
@@ -81,6 +83,13 @@ async function copy(link) {
     message.success(link ? '已复制邀请链接' : '已复制房间码')
   } catch { window.prompt('请手动复制',value) }
 }
+const assignment=useGameAssignment((g,row)=>{
+  lang.value=g.lang
+  rounds.value=g.rounds
+  article.value=g.mode==='text'?'library':''
+  selection.value=row
+  launch(false)
+})
 </script>
 
 <template>
@@ -91,13 +100,14 @@ async function copy(link) {
       <div class="controls">
         <FocusButton/>
         <n-button size="small" quaternary @mousedown.prevent @click="muted=!muted; setMuted(muted)">{{ muted ? '开启音效' : '静音' }}</n-button>
-        <n-button v-if="room || solo || busy" size="small" @click="exit">{{ busy ? '取消连接' : solo ? (fight?'退出闯关':'退出陪练') : '退出房间' }}</n-button>
-        <n-button v-else size="small" @click="$router.push('/games')">返回大厅</n-button>
+        <n-button v-if="!assignment && (room || solo || busy)" size="small" @click="exit">{{ busy ? '取消连接' : solo ? (fight?'退出闯关':'退出陪练') : '退出房间' }}</n-button>
+        <n-button v-else-if="!assignment" size="small" @click="$router.push('/games')">返回大厅</n-button>
       </div>
     </header>
 
     <DuelPlay v-if="round" :key="round.id" :round="round" :net="net" :bot-interval="solo ? settings.interval : 0"
       :rules="rules" @again="solo ? launch(false) : net.rematch()" @exit="exit"/>
+    <p v-else-if="assignment">{{busy?'正在载入任务…':'无法开始游戏，请退出并重试'}}</p>
     <div v-else class="split">
       <section class="brief">
 
@@ -112,6 +122,16 @@ async function copy(link) {
             <small v-if="(room?.lang || lang)==='en' && !passage.custom">{{passage.paragraphs[0].zh}}</small>
           </p>
           <template v-if="!room">
+            <strong>选择角色 <small>· {{fighters[hero].name}}</small></strong>
+        <div class="pick">
+          <div class="heroes">
+            <button v-for="(f,i) in fighters" :key="i" :aria-pressed="hero===i" :disabled="busy" @click="hero=i">
+              <ArenaHero :hero="i" still/>{{ f.name }}
+            </button>
+          </div>
+          <small v-if="fight" class="ability"><b>{{ fighters[hero].skill }}</b> · {{ fighters[hero].desc }}</small>
+          <small v-else>{{ rules }}</small>
+        </div>
             <strong>开局场景 <small>· {{ scenes[scene].name }}</small></strong>
             <div class="maps">
               <button v-for="(place,i) in scenes" :key="place.art" :aria-pressed="scene===i" :disabled="busy" @click="scene=i">
@@ -124,15 +144,7 @@ async function copy(link) {
       </section>
       <section v-if="!room" class="panel">
         <h2>{{ invite ? '加入同学的对战' : '发起对战' }}</h2>
-        <div class="pick">
-          <div class="heroes">
-            <button v-for="(f,i) in fighters" :key="i" :aria-pressed="hero===i" :disabled="busy" @click="hero=i">
-              <ArenaHero :hero="i" still/>{{ f.name }}
-            </button>
-          </div>
-          <small v-if="fight" class="ability"><b>{{ fighters[hero].skill }}</b> · {{ fighters[hero].desc }}</small>
-          <small v-else>{{ rules }}</small>
-        </div>
+
         <label>对战昵称<input v-model="name" maxlength="10" placeholder="取个昵称吧" autocomplete="off" :disabled="busy"/></label>
         <form @submit.prevent="net.connect(false,invite,name,lang,hero,scene)">
           <input v-model="invite" aria-label="房间码" maxlength="6" :placeholder="'房间码 · '+duelCodes[game]+' 加 5 位数字'" autocomplete="off" :disabled="busy"/>
@@ -206,8 +218,12 @@ p {font-size:15px;margin:8px 0 12px}
 .split {display:grid;grid-template-columns:1.15fr 1fr;gap:20px;align-items:stretch}
 section {border-radius:20px;overflow:hidden;background:var(--kp-surface);border:1px solid var(--kp-line)}
 .brief {display:flex;flex-direction:column}
-.detail {margin:auto 0;flex:1;display:flex;flex-direction:column;justify-content:center}
-.detail strong {margin-top:auto}
+.detail {display:flex;flex-direction:column;gap:3px}
+.detail strong {margin-top:6px}
+.pick {margin:4px 0 8px}
+.detail p {margin:3px 0 7px}
+.brief:has(.pick) .detail {flex:1;justify-content:space-evenly}
+.brief:not(:has(.pick)) .detail {margin:auto 0}
 .maps,.heroes {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-top:8px}
 .heroes {grid-template-columns:repeat(3,minmax(0,1fr));margin:0 0 5px}
 .maps img {width:100%;aspect-ratio:1.6;display:block;border-radius:7px;object-fit:cover;margin-bottom:4px}
@@ -222,7 +238,7 @@ button[aria-pressed=true] {border-color:var(--kp-primary);background:color-mix(i
 button[aria-pressed]:hover {border-color:var(--kp-primary)}
 
 .detail,.panel {padding:clamp(15px,2.4cqw,26px)}
-.panel {display:flex;flex-direction:column;justify-content:space-between;gap:11px;min-width:0}
+.panel {display:flex;flex-direction:column;justify-content:space-evenly;gap:10px;min-width:0}
 .excerpt {padding:12px;border-radius:12px;background:var(--kp-subtle);font-size:14px}
 .excerpt small {display:block}
 select {font:inherit;color:inherit;background:var(--kp-subtle);padding:6px 10px;border-radius:10px;border:1px solid var(--kp-line)}

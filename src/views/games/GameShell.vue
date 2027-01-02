@@ -1,4 +1,6 @@
 <script setup>
+import { useGameAssignment } from '../../lib/gameAssignment'
+const assignment=useGameAssignment()
 // 游戏通用外壳：标题栏、分数、静音、开始/结束遮罩
 import FocusButton from './FocusButton.vue'
 import ArenaHero from './ArenaHero.vue'
@@ -48,11 +50,12 @@ function toggleMute() {
         <span class="score" :key="score">得分 {{ score }}</span>
         <FocusButton/>
         <n-button size="small" @mousedown.prevent circle :title="muted ? '开启音效' : '静音'" @click="toggleMute">{{ muted ? '🔇' : '🔊' }}</n-button>
-        <n-button size="small" @click="router.push('/games')">退出</n-button>
+        <n-button v-if="!assignment" size="small" @click="router.push('/games')">退出</n-button>
       </n-space>
     </n-space>
 
-    <n-card v-if="state === 'ready'" class="setup" content-style="padding:0">
+    <p v-if="assignment && state==='ready'">正在载入指定资料…</p>
+    <n-card v-else-if="state === 'ready'" class="setup" content-style="padding:0">
       <div class="intro">
         <img class="cover" :src="`/art/${game}.webp`" alt="" />
         <div class="settings"><slot name="setup" /></div>

@@ -1,8 +1,10 @@
+import { useGameAssignment } from './gameAssignment'
 import { ref } from 'vue'
 import { saveLog } from './records'
 import { useUserStore } from '../stores/user'
 
 export function useGameRound(game) {
+  const assignment=useGameAssignment()
   const user = useUserStore()
   const state = ref('ready')
   const score = ref(0)
@@ -17,6 +19,7 @@ export function useGameRound(game) {
   async function finish(lang, stats) {
     if (state.value !== 'playing') return
     state.value = 'over'
+    if(assignment)return assignment.finish(score.value,stats)
     if (!stats.accuracy && !score.value) {
       status.value = '本局没有答对，不计入游戏记录'
       return

@@ -1,4 +1,6 @@
 <script setup>
+import { useGameAssignment } from '../../lib/gameAssignment'
+
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { NButton } from 'naive-ui'
 import EnglishHint from '../../components/EnglishHint.vue'
@@ -46,6 +48,7 @@ const delay = ()=>{
   return botInterval*1000*factor*(fight ? botDelay(level.value) : 1)
 }
 const { score, status, begin, finish } = useGameRound(game)
+const assignment=useGameAssignment()
 const player = computed(()=>props.round.players.find(p=>p.key===net.key))
 const activeFlags = computed(()=>[0,1].map(side=>props.round.cells.filter(c=>c===side).length))
 const words = computed(()=>targets(props.round,net.key))
@@ -191,6 +194,7 @@ watch(()=>props.round.turn,()=>{
 })
 // 连续两次快照间可能有多人得分，个人答题数也要单独检查。
 watch(()=>player.value.hits,clearEntry)
+watch(()=>player.value.points,v=>assignment?.progress(v*10))
 watch(()=>!!result.value,done=>{
   if (!done) return
   clearInterval(timer)
@@ -202,7 +206,7 @@ watch(()=>!!result.value,done=>{
   const durationSec = duration.value
   const cpm = Math.min(600, Math.round(p.chars*60/durationSec))
   score.value = p.points*10
-  finish(lang,{durationSec,cpm,wpm:lang==='en' ? Math.round(cpm/5) : 0,errors:mistakes,
+  finish(lang,{won:won.value,durationSec,cpm,wpm:lang==='en' ? Math.round(cpm/5) : 0,errors:mistakes,
     accuracy:p.hits ? Math.round(100*p.hits/(p.hits+mistakes)) : 0})
   if (won.value) {
     playFx('win')

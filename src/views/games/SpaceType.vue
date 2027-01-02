@@ -1,4 +1,6 @@
 <script setup>
+import { useGameAssignment, hitAccuracy, reachedGoal } from '../../lib/gameAssignment'
+
 import { gameSettings } from '../../lib/gameConfig'
 // 🚀 太空射击：敌机带字母/单词，打出内容击落；难度递增；中英文切换
 import { ref, onBeforeUnmount, computed } from 'vue'
@@ -131,6 +133,7 @@ function handleInput(e) {
       score.value += pts
       level.value = 1 + Math.floor(score.value / settings.levelScoreStep)
       hits.value++
+      if (reachedGoal(assignment, score.value, hits.value, misses.value)) return gameOver(true)
       playFx('pop')
       e.target.value = ''; input.value = ''
       enemies.value.forEach(en => en.typed = 0)
@@ -143,17 +146,19 @@ function handleInput(e) {
   }
 }
 
-async function gameOver() {
+async function gameOver(won = false) {
   cancelAnimationFrame(raf); clearInterval(spawnTimer)
   state.value = 'over'
-  playFx('lose')
+  playFx(won ? 'win' : 'lose')
   const dur = (Date.now() - startedAt.value) / 1000
-  const acc = hits.value + misses.value ? Math.round(hits.value / (hits.value + misses.value) * 1000) / 10 : 100
+  const acc = hitAccuracy(hits.value,misses.value)
+  if(assignment)return assignment.finish(score.value,{accuracy:acc,errors:misses.value,durationSec:dur})
   const { unlocked } = await saveLog({ kind: 'game', game: 'space', result: { score: score.value, accuracy: acc, durationSec: dur, activeSec: dur } })
   unlocked.forEach(a => message.info(`${a.icon} 解锁成就：${a.title}`))
 }
 
 onBeforeUnmount(() => { disposed = true; cancelAnimationFrame(raf); clearInterval(spawnTimer) })
+const assignment=useGameAssignment((g,row)=>{ material.value=row; mode.value=g.lang; start() },score)
 </script>
 
 <template>

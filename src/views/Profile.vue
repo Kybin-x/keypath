@@ -327,7 +327,7 @@ function fmtSec(s) { return s >= 3600 ? `${(s / 3600).toFixed(1)}h` : `${Math.ro
             <n-empty v-if="!taskRecs.length" description="还没有任务成绩" />
             <div v-for="r in [...taskRecs].reverse().slice(0, 20)" :key="r.id" class="rec-row">
               <span class="rec-title">{{ r.tasks?.title || '任务' }}</span>
-              <span>{{ gradeLabel(r) }}</span><span>{{ speedLabel(r) }}</span>
+              <span>{{ gradeLabel(r) }}</span><span v-if="r.game_score==null">{{ speedLabel(r) }}</span>
               <span>{{ r.accuracy }}%</span>
               <span class="rec-date">{{ new Date(r.submitted_at).toLocaleString('zh-CN') }}</span>
             </div>

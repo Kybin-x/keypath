@@ -1,4 +1,6 @@
 <script setup>
+import { useGameAssignment } from '../../lib/gameAssignment'
+
 import { useRoute } from 'vue-router'
 import { gameSettings } from '../../lib/gameConfig'
 // 🏃 赛跑竞速：打字速度控制奔跑；多人实时对战（Supabase Realtime 房间）或单人挑战电脑
@@ -45,7 +47,14 @@ const pinnedTextId = ref(null)     // 管理员指定
 const textSelectMode = ref('random')  // random | pick
 
 
+const assignment=useGameAssignment((g,row)=>{
+  checkingPin.value=false
+  selected.value=row
+  textSelectMode.value='pick'
+  startSolo()
+})
 onMounted(async () => {
+  if(assignment)return
   try {
     availableTexts.value=(await loadLibrary(user.user?.id)).filter(t=>t.kind==='text')
     if(settings.textId && availableTexts.value.some(t=>t.id===settings.textId && !t.mine)){
@@ -223,6 +232,7 @@ async function onFinish(s) {
   state.value = 'over'
   playFx(rank === 1 ? 'win' : 'lose')
   if (rank === 1) confetti({ count: 90 })
+  if(assignment)return assignment.finish(score.value,{...s,won:rank===1})
   const { unlocked } = await saveLog({ kind: 'game', game: 'race', lang: raceLang.value, result: { score: score.value, cpm: s.cpm, wpm:raceLang.value==='en'?s.wpm:0, accuracy: s.accuracy, durationSec: s.durationSec, activeSec: s.activeSec } })
   unlocked.forEach(a => message.info(`${a.icon} 解锁成就：${a.title}`))
 }
@@ -308,7 +318,7 @@ function restart() {
           <span class="pcpm">{{ Math.round(p.cpm) }} CPM</span>
         </div>
       </div>
-      <TypingEngine :text="raceText" :duration-sec="0" :loop="false" :show-keyboard="false" @progress="onProgress" @finish="onFinish" />
+      <TypingEngine :prevent-paste="!!assignment" :text="raceText" :duration-sec="0" :loop="false" :show-keyboard="false" @progress="onProgress" @finish="onFinish" />
     </div>
   </GameShell>
 </template>

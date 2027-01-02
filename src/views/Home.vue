@@ -1,4 +1,5 @@
 <script setup>
+import { gameSummary } from '../lib/gameTasks'
 import { checkTaskLanguages } from '../lib/textLanguage'
 import { targetLabel } from '../lib/ranking'
 import { ref, onMounted, computed } from 'vue'
@@ -27,7 +28,7 @@ onMounted(async () => {
     if (ts.error) throw ts.error
     const ids = (ts.data || []).map(r => r.task_id)
     if (ids.length) {
-      const { data: tasks, error } = await supabase.from('tasks').select('id,title,deadline,duration_sec,target_cpm,text_id,texts(lang)')
+      const { data: tasks, error } = await supabase.from('tasks').select('id,title,deadline,duration_sec,target_cpm,game_config,text_id,texts(lang)')
         .in('id', ids).eq('status', 'open').lte('start_at', now.toISOString()).gt('deadline', now.toISOString()).order('deadline')
       if (error) throw error
       if (!tasks.length) return
@@ -74,7 +75,7 @@ const entries = computed(() => [
         <template #header-extra><router-link to="/tasks">全部 {{ pendingTasks.length }} 项 →</router-link></template>
         <div v-for="t in pendingTasks.slice(0,3)" :key="t.id" class="task-row">
           <div><b>{{ t.title }}</b>
-            <small>{{ t.duration_sec / 60 }} 分钟 · 满分 {{ targetLabel(t.target_cpm,t.texts?.lang) }} · {{ new Date(t.deadline).toLocaleString('zh-CN') }} 截止</small>
+            <small>{{ t.game_config?gameSummary(t.game_config):t.duration_sec / 60+' 分钟 · 满分 '+targetLabel(t.target_cpm,t.texts?.lang) }} · {{ new Date(t.deadline).toLocaleString('zh-CN') }} 截止</small>
           </div>
           <n-button type="primary" @click="$router.push('/tasks/' + t.id + '/run')">去完成</n-button>
         </div>

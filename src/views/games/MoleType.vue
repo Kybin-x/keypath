@@ -1,4 +1,6 @@
 <script setup>
+import { useGameAssignment } from '../../lib/gameAssignment'
+
 import { gameSettings } from '../../lib/gameConfig'
 // 🎯 打地鼠：地鼠头上显示字母/单词，打出对应内容击打；适合初学者
 import { ref, onBeforeUnmount } from 'vue'
@@ -107,10 +109,12 @@ async function gameOver() {
   playFx('win')
   confetti({ count: 70 })
   const acc = hits.value + misses.value ? Math.round(hits.value / (hits.value + misses.value) * 1000) / 10 : 100
+  if(assignment)return assignment.finish(score.value,{accuracy:acc,errors:misses.value,durationSec:settings.seconds})
   const { unlocked } = await saveLog({ kind: 'game', game: 'mole', result: { score: score.value, accuracy: acc, durationSec: settings.seconds, activeSec: settings.seconds } })
   unlocked.forEach(a => message.info(`${a.icon} 解锁成就：${a.title}`))
 }
 onBeforeUnmount(() => { disposed = true; clearInterval(popTimer); clearInterval(clockTimer) })
+const assignment=useGameAssignment((g,row)=>{ material.value=row; mode.value=g.lang; start() },score)
 </script>
 
 <template>

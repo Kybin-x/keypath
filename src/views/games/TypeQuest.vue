@@ -1,4 +1,6 @@
 <script setup>
+import { useGameAssignment } from '../../lib/gameAssignment'
+
 import { gameSettings } from '../../lib/gameConfig'
 // 🐍 文字冒险：打字推进故事，速度影响分支结局
 import { useRoute } from 'vue-router'
@@ -96,8 +98,9 @@ function goto(key) {
 
 async function onSegmentDone(r) {
   if (article.value) {
-    if (r.accuracy<90) {
-      retry.value='本段准确率 '+r.accuracy+'%，达到 90% 即可过关。再试一次！'
+    const required=settings.segmentAccuracy ?? 90
+    if (r.accuracy<required) {
+      retry.value='本段准确率 '+r.accuracy+'%，达到 '+required+'% 即可过关。再试一次！'
       engineKey.value++
       return
     }
@@ -124,6 +127,7 @@ async function finish() {
   const durationSec = sum('durationSec')
   const cpm = Math.round(60*sum('correctChars')/Math.max(1,durationSec,sum('correctChars')/10))
   const en = article.value && lang.value==='en'
+  if(assignment)return assignment.finish(score.value,{accuracy:accuracy.value,durationSec,errors:sum('errors')})
   try {
     const { unlocked } = await saveLog({kind:'game',game:'quest',lang:article.value ? lang.value : undefined,
       result:{score:score.value,cpm,wpm:en?Math.round(cpm/5):0,accuracy:accuracy.value,durationSec,errors:sum('errors'),activeSec:sum('activeSec')}})
@@ -132,6 +136,7 @@ async function finish() {
 }
 
 const ending = computed(() => story.value[story.value.length - 1])
+const assignment=useGameAssignment((g,row)=>{lang.value=g.lang;material.value=row;start()},score)
 </script>
 
 <template>

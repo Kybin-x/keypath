@@ -46,9 +46,9 @@ async function load(refresh = true) {
       fetchAllRows(() => supabase.from('users').select('id,name,class_id,role,avatar').eq('role','student').order('id')),
       fetchAllRows(() => supabase.from('classes').select('id,name').order('id')),
       fetchAllRows(() => supabase.from('user_achievements').select('user_id,achievement_id').order('user_id').order('achievement_id')),
-      fetchAllRows(() => supabase.from('tasks').select('id,title,text_id,score_rule,deadline').neq('status','draft').order('deadline',{ascending:false}).order('id')),
+      fetchAllRows(() => supabase.from('tasks').select('id,title,text_id,score_rule,deadline').is('game_config',null).neq('status','draft').order('deadline',{ascending:false}).order('id')),
       fetchAllRows(() => supabase.from('practice_logs').select('user_id,kind,text_id,created_at,'+fields).eq('kind','practice').order('created_at').order('id')),
-      fetchAllRows(() => supabase.from('task_records').select('student_id,task_id,completed,ended_paused,submitted_at,score,'+fields).eq('completed',true).order('submitted_at').order('id')),
+      fetchAllRows(() => supabase.from('task_records').select('student_id,task_id,completed,ended_paused,submitted_at,score,'+fields).is('game_score',null).eq('completed',true).order('submitted_at').order('id')),
     ]) : null
     const [result,logs,clock] = await Promise.all([
       core,

@@ -1,4 +1,6 @@
 <script setup>
+import { useGameAssignment } from '../../lib/gameAssignment'
+
 import { gameSettings } from '../../lib/gameConfig'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { NButton } from 'naive-ui'
@@ -74,7 +76,7 @@ function answer(key) {
   }
 }
 function end() {
-  finish('en', { accuracy: Math.round(100 * hits / (hits + errors)), errors, durationSec: (Date.now() - startTime) / 1000 })
+  finish('en', { won:hearts.value>0, accuracy: Math.round(100 * hits / (hits + errors)), errors, durationSec: (Date.now() - startTime) / 1000 })
 }
 function keydown(e) {
   if (e.isComposing || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return
@@ -83,6 +85,7 @@ function keydown(e) {
 }
 window.addEventListener('keydown', keydown)
 onBeforeUnmount(() => { clearTimeout(timer); window.removeEventListener('keydown', keydown) })
+const assignment=useGameAssignment((g,row)=>{ start() },score)
 </script>
 
 <template>

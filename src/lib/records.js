@@ -46,6 +46,7 @@ export async function saveTaskRecord(taskId, result, lang = '', { id = crypto.ra
   const wpm = Math.min(result.wpm || 0, 200)
   const row = {
     id, task_id: taskId, student_id: u.user.id, lang,
+    ...(result.gameScore!=null?{game_score:result.gameScore,game_won:result.gameWon}:{}),
     correct_chars: result.correctChars ?? null, ended_paused: result.endedPaused === true,
     cpm, wpm, accuracy: result.accuracy,
     duration_sec: result.activeSec, total_sec: result.durationSec, errors: result.errors,

@@ -1,4 +1,6 @@
 <script setup>
+import { useGameAssignment } from '../../lib/gameAssignment'
+
 import { gameSettings } from '../../lib/gameConfig'
 import { nextTick, onBeforeUnmount, ref } from 'vue'
 import { NButton, NRadioButton, NRadioGroup } from 'naive-ui'
@@ -95,6 +97,7 @@ function read(e) {
   }
 }
 onBeforeUnmount(() => { disposed = true; clearInterval(timer) })
+const assignment=useGameAssignment((g,row)=>{ material.value=row; lang.value=g.lang; start() },score)
 </script>
 
 <template>

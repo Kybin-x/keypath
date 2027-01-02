@@ -1,4 +1,6 @@
 <script setup>
+import { useGameAssignment, hitAccuracy, reachedGoal } from '../../lib/gameAssignment'
+
 import { gameSettings } from '../../lib/gameConfig'
 // 🌊 文字消消乐：文字块下落，打对消除，连击奖励，速度随关卡提升
 import { ref, onBeforeUnmount } from 'vue'
@@ -128,6 +130,7 @@ function handleInput(e) {
       level.value = 1 + Math.floor(score.value / settings.levelStep)
       hits.value++
       crushFx(target, pts)
+      if (reachedGoal(assignment, score.value, hits.value, misses.value)) return gameOver(true)
       playFx('pop')
       if (bonus) {
         comboFlash.value = { n: combo.value, id: idSeq++ }
@@ -143,16 +146,18 @@ function handleInput(e) {
   }
 }
 
-async function gameOver() {
+async function gameOver(won = false) {
   cancelAnimationFrame(raf); clearInterval(spawnTimer)
   state.value = 'over'
-  playFx('lose')
+  playFx(won ? 'win' : 'lose')
   const dur = (Date.now() - startedAt.value) / 1000
-  const acc = hits.value + misses.value ? Math.round(hits.value / (hits.value + misses.value) * 1000) / 10 : 100
+  const acc = hitAccuracy(hits.value,misses.value)
+  if(assignment)return assignment.finish(score.value,{accuracy:acc,errors:misses.value,durationSec:dur})
   const { unlocked } = await saveLog({ kind: 'game', game: 'crush', result: { score: score.value, accuracy: acc, durationSec: dur, activeSec: dur } })
   unlocked.forEach(a => message.info(`${a.icon} 解锁成就：${a.title}`))
 }
 onBeforeUnmount(() => { disposed = true; cancelAnimationFrame(raf); clearInterval(spawnTimer) })
+const assignment=useGameAssignment((g,row)=>{ material.value=row; mode.value=g.lang; start() },score)
 </script>
 
 <template>

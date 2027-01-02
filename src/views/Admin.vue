@@ -1,4 +1,6 @@
 <script setup>
+import GameTaskForm from '../components/admin/GameTaskForm.vue'
+import { gameDefaults, assignmentSnapshot, gameSummary, goals, gameStatus, gameRoster } from '../lib/gameTasks'
 import { isList } from '../lib/materials'
 import { checkedText, taskRecordLanguage, textLanguage } from '../lib/textLanguage'
 import { eligible, speedLabel, targetLabel } from '../lib/ranking'
@@ -504,7 +506,7 @@ function newTask(classId = null, textId = null) {
   openClass(classId, 'tasks')
   taskTextCat.value = null
   taskForm.value = {
-    id: null,
+    id: null, game:null, locked:false,
     title: '', note: '', text_id: textId,
     range: [Date.now(), Date.now() + 7 * 86400000],
     duration_min: 5, allow_retry: true, score_rule: 'best', status: 'open',
@@ -517,15 +519,21 @@ async function editTask(t) {
   let stuIds
   try { stuIds = await readAssignments(supabase, t.id) }
   catch (error) { return message.error('无法读取原指派名单，请重试。' + error.message) }
+  let game=t.game_config ? {...t.game_config} : null
+  if(game && t.status==='draft'){
+    const {data,error}=await supabase.from('task_game_materials').select('material').eq('task_id',t.id).maybeSingle()
+    if(error)return message.error('读取游戏资料失败')
+    game.stored=data?.material || null
+  }
   const stuInTask = students.value.filter(s => stuIds.has(s.id))
   const class_ids = [...new Set(stuInTask.map(s => s.class_id))]
   const allStuInClasses = students.value.filter(s => class_ids.includes(s.class_id))
   const excluded = allStuInClasses.filter(s => !stuIds.has(s.id)).map(s => s.id)
   taskForm.value = {
-    id: t.id, teacher_id: t.teacher_id,
+    id: t.id, teacher_id: t.teacher_id,game,locked:t.status!=='draft',
     title: t.title, note: t.note || '', text_id: t.text_id,
     range: [new Date(t.start_at).getTime(), new Date(t.deadline).getTime()],
-    duration_min: Math.round(t.duration_sec / 60),
+    duration_min: Math.round(t.duration_sec / 60) || 5,
     allow_retry: t.allow_retry, score_rule: t.score_rule, status: t.status,
     target_cpm: t.target_cpm ?? 60, allow_pause: t.allow_pause === true, show_pinyin: t.show_pinyin !== false, class_ids, excluded,
   }
@@ -538,9 +546,10 @@ async function saveTask() {
   if (savingTask.value) return
   if (loading.value || loadFailures.value.includes('学生')) return message.warning('请先加载完整的学生名单')
   const f = taskForm.value
-  if (!f.title.trim() || !f.text_id || !f.class_ids.length) return message.warning('请填写标题、选择文稿和班级')
-  if (!Number.isInteger(f.target_cpm) || f.target_cpm < 1 || f.target_cpm > 600) return message.warning('满分速度须为 1 至 600 的整数')
-  if (!f.duration_min || f.duration_min < 1 || f.duration_min > 60) return message.warning('练习时长须在 1 至 60 分钟之间')
+  if (!f.title.trim() || !f.class_ids.length) return message.warning('请填写标题和选择班级')
+  if(!f.game && !f.text_id)return message.warning('请选择文稿')
+  if (!f.game && (!Number.isInteger(f.target_cpm) || f.target_cpm < 1 || f.target_cpm > 600)) return message.warning('满分速度须为 1 至 600 的整数')
+  if (!f.game && (!f.duration_min || f.duration_min < 1 || f.duration_min > 60)) return message.warning('练习时长须在 1 至 60 分钟之间')
   if (!f.range || !(f.range[0] < f.range[1])) return message.warning('结束时间必须晚于开始时间')
   const targets = new Set(taskFormStudents.value.filter(s => !f.excluded.includes(s.id)).map(s => s.id))
   if (!targets.size) return message.warning('请至少选择一名学生')
@@ -551,6 +560,9 @@ async function saveTask() {
   }
   savingTask.value = true
   try {
+    const snapshot=f.game && !f.locked ? await assignmentSnapshot(f.game) : null
+    if(f.game) Object.assign(fields,{game_config:snapshot?.config || f.game,text_id:null,duration_sec:0,target_cpm:60,allow_pause:false,show_pinyin:false})
+    else if(f.draftId || f.id) fields.game_config=null
     // 新任务先保存为草稿，完成指派后才开放。保留草稿 ID，重试时复用。
     if (!f.id && !f.draftId) {
       const { data, error } = await supabase.from('tasks').insert({ ...fields, status: 'draft' }).select('id').single()
@@ -558,6 +570,10 @@ async function saveTask() {
       f.draftId = data.id
     }
     const id = f.id || f.draftId
+    if(snapshot){
+      const {error}=await supabase.from('task_game_materials').upsert({task_id:id,material:snapshot.material},{onConflict:'task_id'})
+      if(error)throw error
+    }
     await syncAssignments(supabase, id, targets)
     const { error } = await supabase.from('tasks').update(fields).eq('id', id).select('id').single()
     if (error) throw error
@@ -654,6 +670,7 @@ async function bulkExportCsv() {
     .map(r => ({ ...r, stu: stuMap.value[r.student_id], task: taskMap[r.task_id] }))
     .sort((a, b) => new Date(a.submitted_at) - new Date(b.submitted_at))
   if (!allRecs.length) return message.warning('所选任务暂无提交记录')
+  if(allRecs.some(r=>r.game_score!=null))return exportMixed(allRecs)
   const rows = [['任务名称', '学号', '姓名', '班级', '完成状态', '得分', '满分CPM', '练习计时s', 'CPM', 'WPM', '准确率%', '活跃用时s', '错误数', '第几次', '提交时间']]
   const counter = {}
   for (const r of allRecs) {
@@ -702,7 +719,43 @@ const taskDetailRecs = computed(() => {
   return Object.values(byStu).map(r => ({ ...r, stu: stuMap.value[r.student_id] }))
     .sort(compareGrade)
 })
+function downloadRecords(rows,title){
+  const escape=value=>{
+    const s=String(value??'')
+    return '"'+(/^[=+@-]/.test(s)?"'":'')+s.replaceAll('"','""')+'"'
+  }
+  const csv='\uFEFF'+rows.map(row=>row.map(escape).join(',')).join('\n')
+  const link=document.createElement('a')
+  link.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}))
+  link.download=title+'.csv'
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+}
+function exportMixed(rows){
+  const result=[['任务','游戏','学号','姓名','班级','状态','游戏积分','是否获胜','打字得分','CPM','WPM','准确率%','用时s','第几次','提交时间']]
+  const counter={}
+  for(const r of rows){
+    const t=tasks.value.find(x=>x.id===r.task_id), g=t?.game_config
+    const key=r.task_id+r.student_id
+    counter[key]=(counter[key]||0)+1
+    result.push([t?.title,g?gameSummary(g):'',r.stu?.student_no,r.stu?.name,classMap.value[r.stu?.class_id],g?gameStatus(r):gradeLabel(r),r.game_score,r.game_won==null?'':r.game_won?'是':'否',r.score,g?'':r.cpm,g?'':r.wpm,r.accuracy,r.total_sec,counter[key],new Date(r.submitted_at).toLocaleString('zh-CN')])
+  }
+  downloadRecords(result,'任务全部提交')
+}
+const gameRows=computed(()=>{
+  const t=viewTask.value
+  if(!t?.game_config)return []
+  return gameRoster(taskStudents.value.filter(a=>a.task_id===t.id), records.value.filter(r=>r.task_id===t.id),stuMap.value,taskDetailRecs.value)
+})
+const gameFilter=ref('全部')
+watch(viewTask,()=>{gameFilter.value='全部'})
 function exportCsv() {
+  if(viewTask.value.game_config){
+    const rows=[['学号','姓名','班级','达标状态','积分','准确率%','胜利','用时s','提交次数','计分提交时间']]
+    for(const {person:p,record:r,count} of gameRows.value)rows.push([p?.student_no,p?.name,classMap.value[p?.class_id],gameStatus(r),r?.game_score,r?.accuracy,r?.game_won==null?'':r.game_won?'是':'否',r?.total_sec,count,r?new Date(r.submitted_at).toLocaleString('zh-CN'):''])
+    downloadRecords(rows,viewTask.value.title+'-游戏完成情况')
+    return
+  }
   const rows = [['学号', '姓名', '班级', '完成状态', '得分', '满分CPM', '练习计时s', 'CPM', 'WPM', '准确率%', '活跃用时s', '错误数', '提交时间']]
   for (const r of taskDetailRecs.value) {
     rows.push([r.stu?.student_no, r.stu?.name, classMap.value[r.stu?.class_id] || '', r.completed === false ? '未完成' : '已完成', r.score ?? '', r.target_cpm ?? '', r.total_sec, r.cpm, r.wpm, r.accuracy, r.duration_sec, r.errors, new Date(r.submitted_at).toLocaleString('zh-CN')])
@@ -718,6 +771,7 @@ function exportAllCsv() {
     .filter(r => r.task_id === viewTask.value.id)
     .map(r => ({ ...r, stu: stuMap.value[r.student_id] }))
     .sort((a, b) => new Date(a.submitted_at) - new Date(b.submitted_at))
+  if(allRecs.some(r=>r.game_score!=null))return exportMixed(allRecs)
   const rows = [['学号', '姓名', '班级', '完成状态', '得分', '满分CPM', '练习计时s', 'CPM', 'WPM', '准确率%', '活跃用时s', '错误数', '第几次', '提交时间']]
   const counter = {}
   for (const r of allRecs) {
@@ -739,6 +793,7 @@ async function exportTaskAllCsv(task) {
     .map(r => ({ ...r, stu: stuMap.value[r.student_id] }))
     .sort((a, b) => new Date(a.submitted_at) - new Date(b.submitted_at))
   if (!allRecs.length) return message.warning('该任务暂无提交记录')
+  if(allRecs.some(r=>r.game_score!=null))return exportMixed(allRecs)
   const rows = [['学号', '姓名', '班级', '完成状态', '得分', '满分CPM', '练习计时s', 'CPM', 'WPM', '准确率%', '活跃用时s', '错误数', '第几次', '提交时间']]
   const counter = {}
   for (const r of allRecs) {
@@ -1056,8 +1111,13 @@ function taskTag(t) { return STATUS_TAG[taskStatus(t)] }
                 </div>
                 <div class="task-settings">
                   <span v-for="id in taskClassMap[t.id]" :key="id">{{ classMap[id] }}</span>
+                  <template v-if="t.game_config">
+                    <b>{{gameSummary(t.game_config)}}</b><span>{{t.game_config.title}}</span><span>{{goals(t.game_config)}}</span>
+                  </template>
+                  <template v-else>
                   <span>{{ Math.round(t.duration_sec / 60) }} 分钟</span><span>满分 {{ targetLabel(t.target_cpm ?? 60,textLang.get(t.text_id)) }}</span>
                   <span>{{ t.allow_pause ? '允许暂停' : '不可暂停' }}</span>
+                  </template>
                   <span>{{ !t.allow_retry ? '仅一次' : t.score_rule === 'best' ? '取最高分' : '取最后一次' }}</span>
                 </div>
               </div>
@@ -1085,11 +1145,26 @@ function taskTag(t) { return STATUS_TAG[taskStatus(t)] }
           <n-modal :show="!!viewTask" preset="card" :title="`成绩 — ${viewTask?.title || ''}`" style="max-width: 1000px" @update:show="v => !v && (viewTask = null)">
             <n-space justify="end" style="margin-bottom: 10px">
               <n-button size="small" @click="refreshDetail" :loading="detailLoading">刷新成绩</n-button>
-              <n-button size="small" @click="exportCsv" :disabled="detailLoading || !!detailError || !taskDetailRecs.length">📥 导出计分成绩</n-button>
+              <n-button size="small" @click="exportCsv" :disabled="detailLoading || !!detailError || (!viewTask?.game_config && !taskDetailRecs.length)">📥 {{viewTask?.game_config?'导出完成情况':'导出计分成绩'}}</n-button>
               <n-button size="small" @click="exportAllCsv" :disabled="detailLoading || !!detailError || !records.filter(r => r.task_id === viewTask?.id).length">📥 导出全部提交</n-button>
             </n-space>
             <p v-if="detailLoading">正在读取成绩…</p>
             <p v-else-if="detailError" role="alert">{{ detailError }}，请点击刷新成绩重试。</p>
+            <template v-else-if="viewTask?.game_config">
+              <p><b>{{gameSummary(viewTask.game_config)}} · {{viewTask.game_config.title}}</b>　{{goals(viewTask.game_config)}}</p>
+              <n-radio-group v-model:value="gameFilter" size="small">
+                <n-radio-button v-for="s in ['全部','已达标','未达标','未提交']" :key="s" :value="s">{{s}} {{gameRows.filter(x=>s==='全部'||gameStatus(x.record)===s).length}}</n-radio-button>
+              </n-radio-group>
+              <div class="table-scroll" style="margin-top:14px"><n-table size="small">
+                <thead><tr><th>学号</th><th>姓名</th><th>班级</th><th>状态</th><th>积分</th><th>准确率</th><th>胜利</th><th>用时</th><th>提交次数</th><th>计分时间</th></tr></thead>
+                <tbody><tr v-for="{id,person,record:r,count} in gameRows.filter(x=>gameFilter==='全部'||gameStatus(x.record)===gameFilter)" :key="id">
+                  <td>{{person?.student_no}}</td><td>{{person?.name}}</td><td>{{classMap[person?.class_id]}}</td>
+                  <td><n-tag round size="small" :type="!r?'default':r.completed?'success':'warning'">{{gameStatus(r)}}</n-tag></td>
+                  <td><b>{{r?.game_score??'—'}}</b></td><td>{{r?r.accuracy+'%':'—'}}</td><td>{{r?.game_won==null?'—':r.game_won?'是':'否'}}</td>
+                  <td>{{r?r.total_sec+' 秒':'—'}}</td><td>{{count}}</td><td>{{r?new Date(r.submitted_at).toLocaleString('zh-CN'):'—'}}</td>
+                </tr></tbody>
+              </n-table></div>
+            </template>
             <n-empty v-else-if="!taskDetailRecs.length" description="还没有学生提交" />
             <div v-else class="table-scroll"><n-table size="small">
               <thead><tr><th>#</th><th>学号</th><th>姓名</th><th>班级</th><th>成绩</th><th>速度</th><th>准确率</th><th>用时</th><th>错误</th><th>提交时间</th></tr></thead>
@@ -1110,7 +1185,11 @@ function taskTag(t) { return STATUS_TAG[taskStatus(t)] }
             <n-space vertical v-if="taskForm">
               <n-input v-model:value="taskForm.title" placeholder="任务标题，如：第3周打字测验" />
               <n-input v-model:value="taskForm.note" placeholder="任务说明/备注（可选）" />
-              <div class="task-picker">
+              <n-radio-group :value="taskForm.game?'game':'typing'" :disabled="taskForm.locked || savingTask" @update:value="taskForm.game=$event==='game'?gameDefaults():null">
+                <n-radio-button value="typing">计时打字</n-radio-button><n-radio-button value="game">打字游戏</n-radio-button>
+              </n-radio-group>
+              <GameTaskForm v-if="taskForm.game" v-model="taskForm.game" :locked="taskForm.locked"/>
+              <div v-else class="task-picker">
                 <n-select v-model:value="taskTextCat" clearable placeholder="按分类筛选" :options="catFilterOptions" />
                 <n-select v-model:value="taskForm.text_id" filterable clearable placeholder="选择练习文稿（可输入标题搜索）"
                   :options="taskTextOptions" />
@@ -1119,6 +1198,7 @@ function taskTag(t) { return STATUS_TAG[taskStatus(t)] }
                 <span>起止时间</span>
                 <n-date-picker v-model:value="taskForm.range" type="datetimerange" />
               </n-space>
+              <template v-if="!taskForm.game">
               <n-space align="center">
                 <span>满分速度</span>
                 <n-input-number v-model:value="taskForm.target_cpm" :min="1" :max="600" :precision="0" style="width:140px"><template #suffix>CPM</template></n-input-number>
@@ -1134,12 +1214,13 @@ function taskTag(t) { return STATUS_TAG[taskStatus(t)] }
                 <n-switch v-model:value="taskForm.allow_pause" aria-label="允许暂停" />
               </n-space>
               <div v-if="taskForm.allow_pause" style="font-size:13px;opacity:.7">暂停不计时，截止时仍在暂停或未练满时长将记为未完成。</div>
+              </template>
               <n-space align="center">
                 <span>允许重复提交</span>
                 <n-switch v-model:value="taskForm.allow_retry" />
                 <n-radio-group v-model:value="taskForm.score_rule" size="small" :disabled="!taskForm.allow_retry">
                   <n-radio-button value="best">取最高分</n-radio-button>
-                  <n-radio-button value="last">取最后一次</n-radio-button>
+                  <n-radio-button value="last">{{taskForm.game?'取最后一次达标':'取最后一次'}}</n-radio-button>
                 </n-radio-group>
               </n-space>
               <div>
@@ -1160,7 +1241,7 @@ function taskTag(t) { return STATUS_TAG[taskStatus(t)] }
               </div>
               <n-radio-group v-model:value="taskForm.status" size="small">
                 <n-radio-button value="open">按起止时间开放</n-radio-button>
-                <n-radio-button value="draft">存为草稿</n-radio-button>
+                <n-radio-button v-if="!taskForm.game || !taskForm.locked" value="draft">存为草稿</n-radio-button>
               </n-radio-group>
               <n-button type="primary" block :loading="savingTask" :disabled="loading" @click="saveTask">{{ taskForm?.id ? '保存修改' : taskForm.status === 'draft' ? '保存草稿' : '确认发布' }}</n-button>
             </n-space>

@@ -49,7 +49,7 @@ onMounted(async () => {
       }
     }
     // 已有提交（中途打开大屏也能看到完成者成绩）
-    const recs = await fetchAllRows(() => supabase.from('task_records').select('student_id, cpm, wpm, accuracy, errors, completed, score, submitted_at').eq('task_id', taskId).order('submitted_at').order('id'))
+    const recs = await fetchAllRows(() => supabase.from('task_records').select('student_id, game_score, cpm, wpm, accuracy, errors, completed, score, submitted_at').eq('task_id', taskId).order('submitted_at').order('id'))
     for (const r of recs || []) {
       const s = students.value[r.student_id]
       if (!s) continue
@@ -66,7 +66,7 @@ function showResult(s, r) {
   if (preferRecord(r, s.record, task.value.score_rule)) s.record = r
   const chosen = s.record
   Object.assign(s, { cpm: Number(chosen.cpm), wpm: Number(chosen.wpm),
-    accuracy: Number(chosen.accuracy), errors: chosen.errors, score: chosen.score,
+    accuracy: Number(chosen.accuracy), errors: chosen.errors, score: chosen.score, game_score:chosen.game_score,
     incomplete: chosen.completed === false, done: chosen.completed !== false,
     started: true, typing: false, paused: false })
 }
@@ -81,6 +81,12 @@ async function refreshProgress() {
       const p = row.payload
       if (!s || !p || s.lastTs === Date.parse(row.updated_at)) continue
       if (s.record && Date.parse(row.updated_at) < Date.parse(s.record.submitted_at)) continue
+      if (p.abandoned && task.value.game_config) {
+        if (s.record) showResult(s, s.record)
+        else Object.assign(s,{typing:false,started:false,game_score:null})
+        s.lastTs=Date.parse(row.updated_at)
+        continue
+      }
       if (p.incomplete || p.done) {
         showResult(s, { ...p, completed: !p.incomplete, submitted_at: row.updated_at })
         s.lastTs = Date.parse(row.updated_at)
@@ -88,7 +94,7 @@ async function refreshProgress() {
       }
       Object.assign(s, {
         cpm: Number(p.cpm), wpm: Number(p.wpm), accuracy: p.accuracy,
-        errors: p.errors, chars: p.chars, incomplete: false, score: null,
+        game_score:p.game_score, errors: p.errors, chars: p.chars, incomplete: false, score: null,
         lastTs: new Date(row.updated_at).getTime(), started: true, typing: !p.done, paused: !!p.paused && !p.done,
       })
     }
@@ -105,10 +111,11 @@ const sorted = computed(() => {
     sid, ...s,
     incomplete: s.incomplete || (expired.value && s.typing && !s.done),
     ...(expired.value && s.typing && s.record ? { ...s.record, typing: false, incomplete: s.record.completed === false } : {}),
-    idle: s.typing && !s.paused && s.lastTs && now.value - s.lastTs > 8000,
-    pct: textLen.value ? Math.min(100, Math.round((s.chars || 0) / textLen.value * 100)) : 0,
+    idle: !task.value?.game_config && s.typing && !s.paused && s.lastTs && now.value - s.lastTs > 8000,
+    pct: task.value?.game_config?Math.min(100,100*(s.game_score||0)/task.value.game_config.minScore):textLen.value ? Math.min(100, Math.round((s.chars || 0) / textLen.value * 100)) : 0,
   }))
   // 练习中按实时速度，结束后按计分成绩。未开始和未完成不授予名次。
+  if(task.value?.game_config)return arr.sort((a,b)=>Number(b.done)-Number(a.done)||Number(b.started)-Number(a.started)||(b.game_score||0)-(a.game_score||0))
   arr.sort((a,b) => Number(!!a.incomplete) - Number(!!b.incomplete) || b.started - a.started
     || (expired.value ? compareGrade(a,b) : speedOf(b,lang.value) - speedOf(a,lang.value) || b.accuracy - a.accuracy))
   return arr
@@ -130,7 +137,8 @@ const medal = i => ['🥇', '🥈', '🥉'][i] || (i + 1)
       <div class="lb-header">
         <div>
           <h1>📺 {{ task?.title || '任务实时大屏' }}</h1>
-          <p class="sub">{{ task?.texts?.title }} ｜ {{ Math.round((task?.duration_sec || 0) / 60) }} 分钟 ｜
+          <p v-if="task?.game_config" class="sub">{{task.game_config.title}} · 按游戏积分排序　已参与 {{startedCount}} / {{sorted.length}} 人 · 已达标 {{doneCount}} 人</p>
+          <p v-else class="sub">{{ task?.texts?.title }} ｜ {{ Math.round((task?.duration_sec || 0) / 60) }} 分钟 ｜
             已参与 {{ startedCount }}/{{ sorted.length }} 人 · 已完成 {{ doneCount }} 人 · {{ expired ? '按任务成绩排名，未评分按速度' : '按实时速度排名' }}</p>
         </div>
         <div class="lb-actions">
@@ -147,16 +155,17 @@ const medal = i => ['🥇', '🥈', '🥉'][i] || (i + 1)
           <div class="c-rank">{{ s.started && !s.incomplete ? medal(i) : '—' }}</div>
           <img class="c-avatar" :src="avatarUrl(s.avatar, s.name)" :alt="s.name" />
           <div class="c-name">{{ s.name }}</div>
-          <div class="c-cpm"><b>{{ speedOf(s,lang) || 0 }}</b><small>{{ speedUnit(lang) }}</small></div>
+          <div v-if="task?.game_config" class="c-cpm"><b>{{ s.game_score??'—' }}</b><small>分</small></div>
+          <div v-else class="c-cpm"><b>{{ speedOf(s,lang) || 0 }}</b><small>{{ speedUnit(lang) }}</small></div>
           <div class="c-status">
-            <span v-if="s.incomplete" class="st orange">未完成</span>
+            <span v-if="s.incomplete" class="st orange">{{task?.game_config?'未达标':'未完成'}}</span>
             <span v-else-if="!s.started" class="st gray">未开始</span>
-            <span v-else-if="s.done && !s.typing" class="st green">✅ {{ s.score == null ? '已完成' : s.score + ' 分' }}</span>
+            <span v-else-if="s.done && !s.typing" class="st green">✅ {{ task?.game_config?'已达标':s.score == null ? '已完成' : s.score + ' 分' }}</span>
             <span v-else-if="s.paused" class="st orange">⏸ 已暂停</span>
             <span v-else-if="s.idle" class="st orange">暂未输入</span>
-            <span v-else class="st blue typing-dot">⌨️ 输入中</span>
+            <span v-else class="st blue typing-dot">{{task?.game_config?'挑战中':'⌨️ 输入中'}}</span>
           </div>
-          <div class="c-acc">{{ s.accuracy || 0 }}<small>%</small></div>
+          <div v-if="task?.game_config && s.typing" class="c-acc">—</div><div v-else class="c-acc">{{ s.accuracy || 0 }}<small>%</small></div>
           <div class="bar"><div class="fill" :style="{ width: (s.done ? 100 : s.pct) + '%' }"></div></div>
         </div>
       </TransitionGroup>
