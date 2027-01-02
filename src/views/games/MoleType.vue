@@ -1,4 +1,5 @@
 <script setup>
+import { gameSettings } from '../../lib/gameConfig'
 // 🎯 打地鼠：地鼠头上显示字母/单词，打出对应内容击打；适合初学者
 import { ref, onBeforeUnmount } from 'vue'
 import { NButton, NRadioGroup, NRadioButton, NSpace, useMessage } from 'naive-ui'
@@ -9,11 +10,13 @@ import { playFx } from '../../lib/sound'
 import { saveLog } from '../../lib/records'
 import GameShell from './GameShell.vue'
 
+const { settings } = defineProps({ settings: { type: Object, default: () => gameSettings('mole') } })
+
 const message = useMessage()
 const state = ref('ready')
 const mode = ref('letters')
 const score = ref(0)
-const timeLeft = ref(60)
+const timeLeft = ref(settings.seconds)
 const holes = ref(Array.from({ length: 9 }, (_, i) => ({ i, mole: null, bonk: false })))
 const hits = ref(0)
 const misses = ref(0)
@@ -30,16 +33,22 @@ function popMole() {
   h.mole = { word: words[Math.floor(Math.random() * words.length)], typed: 0, ttl: Date.now() + (mode.value === 'letters' ? 2600 : 4200) }
 }
 
+const loading = ref(false)
+let disposed = false
 async function start() {
-  const bank = await getGameWords()
+  if (loading.value || state.value === 'playing') return
+  loading.value = true
+  const bank = await getGameWords().catch(() => GAME_WORDS)
+  loading.value = false
+  if (disposed) return
   WORDS.value = { ...bank, en: bank.arcade || bank.en }
   state.value = 'playing'
-  score.value = 0; timeLeft.value = 60; hits.value = 0; misses.value = 0
+  score.value = 0; timeLeft.value = settings.seconds; hits.value = 0; misses.value = 0
   holes.value.forEach(h => { h.mole = null; h.bonk = false; h.float = null })
   popTimer = setInterval(() => {
     popMole()
     for (const h of holes.value) if (h.mole && Date.now() > h.mole.ttl) h.mole = null
-  }, 700)
+  }, settings.interval)
   clockTimer = setInterval(() => {
     timeLeft.value--
     if (timeLeft.value <= 0) gameOver()
@@ -87,10 +96,10 @@ async function gameOver() {
   playFx('win')
   confetti({ count: 70 })
   const acc = hits.value + misses.value ? Math.round(hits.value / (hits.value + misses.value) * 1000) / 10 : 100
-  const { unlocked } = await saveLog({ kind: 'game', game: 'mole', result: { score: score.value, accuracy: acc, durationSec: 60, activeSec: 60 } })
+  const { unlocked } = await saveLog({ kind: 'game', game: 'mole', result: { score: score.value, accuracy: acc, durationSec: settings.seconds, activeSec: settings.seconds } })
   unlocked.forEach(a => message.info(`${a.icon} 解锁成就：${a.title}`))
 }
-onBeforeUnmount(() => { clearInterval(popTimer); clearInterval(clockTimer) })
+onBeforeUnmount(() => { disposed = true; clearInterval(popTimer); clearInterval(clockTimer) })
 </script>
 
 <template>
@@ -102,8 +111,8 @@ onBeforeUnmount(() => { clearInterval(popTimer); clearInterval(clockTimer) })
           <n-radio-button value="en">英文单词</n-radio-button>
           <n-radio-button value="zh">中文词语</n-radio-button>
         </n-radio-group>
-        <p style="opacity:.6">60 秒限时！打出地鼠头上的内容击打它。</p>
-        <n-button type="primary" size="large" @click="start">开始游戏</n-button>
+        <p style="opacity:.6">{{ settings.seconds }} 秒限时！打出地鼠头上的内容击打它。</p>
+        <n-button type="primary" size="large" :loading="loading" @click="start">开始游戏</n-button>
       </n-space>
     </template>
     <template #over><p>命中 {{ hits }} 只地鼠</p></template>

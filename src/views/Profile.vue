@@ -1,4 +1,6 @@
 <script setup>
+import AchievementBadge from '../components/AchievementBadge.vue'
+import { useRoute } from 'vue-router'
 import SiteIcon from '../components/SiteIcon.vue'
 import { reviewKeys } from '../lib/review'
 import { gradeLabel } from '../lib/taskGrade'
@@ -18,6 +20,7 @@ import { AVATAR_STYLES, avatarUrl } from '../lib/avatar'
 import { SOUND_SCHEMES, playKey } from '../lib/sound'
 import KeyboardView from '../components/KeyboardView.vue'
 
+const route = useRoute()
 const message = useMessage()
 const user = useUserStore()
 const settings = useSettingsStore()
@@ -73,7 +76,7 @@ const trendData = computed(() => {
 })
 
 function renderTrend() {
-  if (!trendEl.value || !trendData.value.length) return
+  if (!trendEl.value?.clientWidth || !trendData.value.length) return
   if (trendChart?.getDom() !== trendEl.value) {
     trendChart?.dispose()
     trendChart = echarts.init(trendEl.value)
@@ -95,7 +98,9 @@ function renderTrend() {
 }
 watch(trendData, () => nextTick(renderTrend))
 const resizeTrend = new ResizeObserver(() => {
-  if (trendEl.value?.clientWidth) trendChart?.resize()
+  if (!trendEl.value?.clientWidth) return
+  if (trendChart) trendChart.resize()
+  else renderTrend()
 })
 watch(trendEl, el => {
   resizeTrend.disconnect()
@@ -289,7 +294,7 @@ function fmtSec(s) { return s >= 3600 ? `${(s / 3600).toFixed(1)}h` : `${Math.ro
 
     <n-spin :show="loading" class="kp-panel">
       <!-- display-directive=show: 切换标签保留 DOM，避免 ECharts 实例随节点销毁导致图表消失 -->
-      <n-tabs type="line" size="large" :pane-style="{ paddingTop: '14px' }">
+      <n-tabs :default-value="route.query.tab === 'ach' ? 'ach' : 'data'" type="line" size="large" :pane-style="{ paddingTop: '14px' }">
         <!-- 数据中心 -->
         <n-tab-pane name="data" display-directive="show">
           <template #tab><SiteIcon name="admin" :size="17"/>数据中心</template>
@@ -347,7 +352,7 @@ function fmtSec(s) { return s >= 3600 ? `${(s / 3600).toFixed(1)}h` : `${Math.ro
             <div class="ach-grid">
               <n-card v-for="a in list" :key="a.id" size="small" class="ach-card" :class="{ locked: !a.owned }">
                 <div class="ach-row">
-                  <div class="ach-icon">{{ a.owned ? a.icon : '🔒' }}</div>
+                  <AchievementBadge :badge="a" :locked="!a.owned" :size="52"/>
                   <div>
                     <div class="ach-title">{{ a.title }}</div>
                     <div class="ach-desc">{{ a.description }}</div>

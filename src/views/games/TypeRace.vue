@@ -1,4 +1,5 @@
 <script setup>
+import { gameSettings } from '../../lib/gameConfig'
 // 🏃 赛跑竞速：打字速度控制奔跑；多人实时对战（Supabase Realtime 房间）或单人挑战电脑
 import { ref, computed, onBeforeUnmount, onMounted } from 'vue'
 import { NButton, NSpace, NInput, NCard, NTag, useMessage, NRadioGroup, NRadioButton, NSelect } from 'naive-ui'
@@ -10,6 +11,8 @@ import { playFx } from '../../lib/sound'
 import { saveLog } from '../../lib/records'
 import GameShell from './GameShell.vue'
 import TypingEngine from '../../components/TypingEngine.vue'
+
+const { settings } = defineProps({ settings: { type: Object, default: () => gameSettings('race') } })
 
 const message = useMessage()
 const user = useUserStore()
@@ -32,6 +35,7 @@ const textChoice = ref('zh')
 // 文稿选择：null = 随机，'id' = 管理员指定或用户自选
 const availableTexts = ref([])
 const selectedTextId = ref(null)   // null 表示随机
+const checkingPin = ref(!!settings.textId)
 const pinnedTextId = ref(null)     // 管理员指定
 const textSelectMode = ref('random')  // random | pick
 
@@ -43,18 +47,16 @@ const textOptions = computed(() => [
 onMounted(async () => {
   try {
     if (await dbAvailable()) {
-      const [{ data: cfg }, { data: txts }] = await Promise.all([
-        supabase.from('app_config').select('value').eq('key', 'game_config').maybeSingle(),
-        supabase.from('texts').select('id, title, content, lang').eq('source', 'builtin').order('title'),
-      ])
-      if (cfg?.value?.racePinnedTextId) {
-        pinnedTextId.value = cfg.value.racePinnedTextId
-        selectedTextId.value = cfg.value.racePinnedTextId
+      const { data: txts } = await supabase.from('texts').select('id, title, content, lang').eq('source', 'builtin').order('title')
+      if (settings.textId && txts?.some(t => t.id === settings.textId)) {
+        pinnedTextId.value = settings.textId
+        selectedTextId.value = settings.textId
         textSelectMode.value = 'pick'
       }
       if (txts?.length) availableTexts.value = txts
     }
   } catch { /* 使用本地文稿 */ }
+  finally { checkingPin.value = false }
 })
 
 let channel = null
@@ -63,7 +65,7 @@ let cdTimer = null
 
 function pickText() {
   // 优先用选中文稿
-  const chosenId = selectedTextId.value
+  const chosenId = pinnedTextId.value || (textSelectMode.value === 'pick' ? selectedTextId.value : null)
   if (chosenId) {
     const t = availableTexts.value.find(x => x.id === chosenId)
     if (t) return t.content
@@ -82,8 +84,8 @@ function startSolo() {
   raceText.value = pickText()
   players.value = {
     [myKey.value]: { name: myName.value, progress: 0, cpm: 0, done: false },
-    bot1: { name: '🤖 小键', progress: 0, cpm: 0, done: false, bot: 80 },
-    bot2: { name: '🤖 阿途', progress: 0, cpm: 0, done: false, bot: 140 },
+    bot1: { name: '🤖 小键', progress: 0, cpm: 0, done: false, bot: settings.slow },
+    bot2: { name: '🤖 阿途', progress: 0, cpm: 0, done: false, bot: settings.fast },
   }
   beginCountdown()
 }
@@ -216,7 +218,7 @@ function restart() {
       <n-space vertical align="center" :size="18">
         <!-- 文稿选择 -->
         <n-space vertical align="center" :size="8">
-          <n-radio-group v-model:value="textSelectMode" size="small">
+          <n-radio-group v-model:value="textSelectMode" :disabled="checkingPin || !!pinnedTextId" size="small">
             <n-radio-button value="random">随机文稿</n-radio-button>
             <n-radio-button value="pick">指定文稿</n-radio-button>
           </n-radio-group>
@@ -225,13 +227,13 @@ function restart() {
             <n-radio-button value="en">英文</n-radio-button>
           </n-radio-group>
           <n-select v-if="textSelectMode === 'pick'" v-model:value="selectedTextId"
-            :options="textOptions" style="width:320px" placeholder="选择文稿"
+            :options="textOptions" style="width:min(320px,75vw)" placeholder="选择文稿"
             :disabled="!!pinnedTextId" />
           <span v-if="pinnedTextId" style="font-size:12px;opacity:.55">📌 老师已指定文稿</span>
         </n-space>
         <n-space>
-          <n-button type="primary" size="large" @click="startSolo">🤖 单人挑战电脑</n-button>
-          <n-button type="info" size="large" @click="createRoom">🏠 创建房间</n-button>
+          <n-button type="primary" size="large" :loading="checkingPin" @click="startSolo">🤖 单人挑战电脑</n-button>
+          <n-button type="info" size="large" :disabled="checkingPin" @click="createRoom">🏠 创建房间</n-button>
         </n-space>
         <n-space align="center">
           <n-input v-model:value="joinCode" placeholder="输入房间码" style="width: 140px" @keyup.enter="joinRoom" />

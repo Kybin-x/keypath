@@ -123,3 +123,29 @@ it('寻珠必须实际拼写，提示和错误扣分，通关只保存一次并�
   expect(wrapper.text()).toContain('珍珠 0 / 8')
   expect(wrapper.text()).toContain('得分 0')
 })
+it('花园按管理端设置的短局时长和连击上限计算成绩', async () => {
+  wrapper = mount(GlowGarden,{ props:{ settings:{ seconds:30, bonus:0 } } })
+  await click('开始种花')
+  await wrapper.get('input').setValue('cat')
+  await wrapper.get('input').setValue('cat')
+  await vi.advanceTimersByTimeAsync(30000)
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({
+    game:'garden', result:expect.objectContaining({ cpm:12, durationSec:30, score:30 }),
+  }))
+})
+it('深海寻珠按自定义目标结算，免费提示仍会加入复习', async () => {
+  wrapper = mount(PearlDive, {props:{settings:{total:15, hintCost:0}}})
+  await click('开始潜水')
+  expect(wrapper.get('.pearls').findAll('i')).toHaveLength(15)
+  await click('提示免费')
+  for (let i = 0; i < 15; i++) {
+    await wrapper.get('input').setValue('cat')
+    await vi.advanceTimersByTimeAsync(900)
+  }
+  expect(wrapper.get('.sub').element.style.left).toBe('95%')
+  expect(wrapper.get('.review').text()).toContain('cat')
+  expect(save).toHaveBeenCalledTimes(1)
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({
+    game:'reef', result:expect.objectContaining({ score:375, accuracy:100 }),
+  }))
+})

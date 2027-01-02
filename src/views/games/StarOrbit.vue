@@ -1,9 +1,12 @@
 <script setup>
+import { gameSettings } from '../../lib/gameConfig'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { NButton } from 'naive-ui'
 import GameShell from './GameShell.vue'
 import { useGameRound } from '../../lib/gameRound'
 import { playFx } from '../../lib/sound'
+
+const { settings } = defineProps({ settings: { type: Object, default: () => gameSettings('orbit') } })
 
 const { state, score, status, begin, finish } = useGameRound('orbit')
 const keys = [...'ASDFJKL;']
@@ -11,7 +14,7 @@ const keys = [...'ASDFJKL;']
 const points = ['16,48','52,20','88,40','124,10','160,35','196,22','232,50','268,18']
 const trace = computed(() => pattern.value.slice(0,index.value).map(key => points[keys.indexOf(key)]).join(' '))
 const stage = ref(1)
-const hearts = ref(3)
+const hearts = ref(settings.lives)
 const pattern = ref([])
 const index = ref(0)
 const flash = ref('')
@@ -24,7 +27,7 @@ function start() {
   clearTimeout(timer)
   begin()
   stage.value = 1
-  hearts.value = 3
+  hearts.value = settings.lives
   hits = errors = 0
   startTime = Date.now()
   nextStage()
@@ -45,7 +48,7 @@ function replay() {
     timer = setTimeout(() => {
       flash.value = ''
       timer = setTimeout(light, 180)
-    }, 500 - stage.value * 16)
+    }, settings.flash - stage.value * 16)
   }
   timer = setTimeout(light, 550)
 }
@@ -66,7 +69,7 @@ function answer(key) {
   if (index.value === pattern.value.length) {
     phase.value = 'pass'
     score.value += pattern.value.length * 10 + hearts.value * 5
-    if (stage.value === 10) end()
+    if (stage.value === settings.stages) end()
     else timer = setTimeout(() => { stage.value++; nextStage() }, 800)
   }
 }
@@ -83,16 +86,16 @@ onBeforeUnmount(() => { clearTimeout(timer); window.removeEventListener('keydown
 </script>
 
 <template>
-  <GameShell game="orbit" title="星图记忆" :state="state" :score="score" :extra="state === 'ready' ? '' : '第 ' + stage + ' / 10 关'" @restart="start">
+  <GameShell game="orbit" title="星图记忆" :state="state" :score="score" :extra="state === 'ready' ? '' : '第 ' + stage + ' / ' + settings.stages + ' 关'" @restart="start">
     <template #setup>
       <img width="72" src="/art/icons/orbit.webp" alt="">
       <h2>记住星星亮起的顺序</h2>
       <p>等星星闪完，再依次按下对应的基准键。也可以直接点选星星。</p>
-      <p>共 10 关，猜错会消耗一颗心。保留的心越多，过关得分越高。</p>
+      <p>共 {{ settings.stages }} 关，猜错会消耗一颗心。保留的心越多，过关得分越高。</p>
       <n-button type="primary" size="large" @click="start">开始记忆</n-button>
     </template>
     <div class="sky">
-      <div class="lives">{{ '♥ '.repeat(hearts) }}{{ '♡ '.repeat(3 - hearts) }}</div>
+      <div class="lives">{{ '♥ '.repeat(hearts) }}{{ '♡ '.repeat(settings.lives - hearts) }}</div>
       <h2 aria-live="polite">{{ hint }}</h2>
       <svg class="map" viewBox="0 0 284 64" aria-hidden="true">
         <polyline :points="trace" stroke="#ffdf8b" fill="none" stroke-width="1.5"/>
@@ -110,7 +113,7 @@ onBeforeUnmount(() => { clearTimeout(timer); window.removeEventListener('keydown
       </div>
     </div>
     <template #over>
-      <b>{{ hearts ? '十关全部点亮！' : '已通过 ' + (stage - 1) + ' 关' }}</b>
+      <b>{{ hearts ? '全部关卡点亮！' : '已通过 ' + (stage - 1) + ' 关' }}</b>
       <p>最后的顺序　{{ pattern.join('  ') }}</p>
       <small>{{ status }}</small>
     </template>

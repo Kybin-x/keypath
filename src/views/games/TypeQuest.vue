@@ -1,4 +1,5 @@
 <script setup>
+import { gameSettings } from '../../lib/gameConfig'
 // 🐍 文字冒险：打字推进故事，速度影响分支结局
 import { ref, computed } from 'vue'
 import { NButton, NSpace, NCard, useMessage } from 'naive-ui'
@@ -7,6 +8,8 @@ import { playFx } from '../../lib/sound'
 import { saveLog } from '../../lib/records'
 import GameShell from './GameShell.vue'
 import TypingEngine from '../../components/TypingEngine.vue'
+
+const { settings } = defineProps({ settings: { type: Object, default: () => gameSettings('quest') } })
 
 const message = useMessage()
 const state = ref('ready')
@@ -21,7 +24,7 @@ const STORY = {
   start: {
     text: '夜幕降临，你独自走进了传说中的键盘神殿。石门上刻着一行字，只有打出它才能开门。',
     typing: '芝麻开门 键盘神殿欢迎勇敢的打字者',
-    branch: r => r.cpm >= 60 ? 'hall_fast' : 'hall_slow',
+    branch: r => r.cpm >= settings.entry ? 'hall_fast' : 'hall_slow',
   },
   hall_fast: {
     text: '⚡ 石门轰然洞开！守门人惊叹于你的手速："年轻人，你有成为键盘大师的潜质！"他递给你一把金钥匙。',
@@ -41,7 +44,7 @@ const STORY = {
   treasure: {
     text: '✨ 你找到了宝藏室！中央的水晶键盘悬浮在空中。完成最后的试炼，它就属于你。',
     typing: '十指如飞 心键合一 这就是打字的最高境界',
-    branch: r => (r.cpm >= 80 && r.accuracy >= 95) ? 'ending_best' : 'ending_good',
+    branch: r => (r.cpm >= settings.final && r.accuracy >= settings.accuracy) ? 'ending_best' : 'ending_good',
   },
   ending_best: { text: '🏆 完美结局：水晶键盘认可了你！你成为新一代键盘大师，神殿的传说将由你续写！', end: true, bonus: 500 },
   ending_good: { text: '🌟 圆满结局：你带着宝藏平安离开神殿，打字技艺大有长进！', end: true, bonus: 300 },

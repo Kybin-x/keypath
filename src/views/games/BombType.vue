@@ -1,13 +1,17 @@
 <script setup>
+import { gameSettings } from '../../lib/gameConfig'
 // 💣 拆弹游戏：限时打出正确字符序列；打错引线缩短；多关卡递增
 import { ref, onBeforeUnmount, computed } from 'vue'
 import { NButton, NSpace, useMessage } from 'naive-ui'
+import { getGameWords } from '../../lib/gameWords'
 import { GAME_WORDS } from '../../data/texts'
 import { confetti } from '../../lib/confetti'
 import { playFx } from '../../lib/sound'
 import { saveLog } from '../../lib/records'
 import EnglishHint from '../../components/EnglishHint.vue'
 import GameShell from './GameShell.vue'
+
+const { settings } = defineProps({ settings: { type: Object, default: () => gameSettings('bomb') } })
 
 const message = useMessage()
 const state = ref('ready')
@@ -22,16 +26,25 @@ const startedAt = ref(0)
 const exploded = ref(false)
 
 let timer
-const fuseSpeed = computed(() => 0.35 + level.value * 0.1)
+const fuseSpeed = computed(() => (0.35 + level.value * 0.1) * settings.burn)
 
+let words = GAME_WORDS.en
 function genCode() {
-  const words = GAME_WORDS.en
   const n = Math.min(2 + Math.ceil(level.value / 2), 6)
   code.value = Array.from({ length: n }, () => words[Math.floor(Math.random() * words.length)]).join(' ')
   pos.value = 0
 }
 
-function start() {
+const loading = ref(false)
+let disposed = false
+async function start() {
+  if (loading.value || state.value === 'playing') return
+  loading.value = true
+  const bank = await getGameWords().catch(() => GAME_WORDS)
+  loading.value = false
+  if (disposed) return
+  const short = (bank.arcade || bank.en).filter(w => /^[a-z]{2,8}$/i.test(w))
+  words = short.length ? short : GAME_WORDS.en
   state.value = 'playing'
   exploded.value = false
   score.value = 0; level.value = 1; fuse.value = 100
@@ -46,7 +59,7 @@ function start() {
 }
 
 function onKeydown(e) {
-  if (state.value !== 'playing') return
+  if (state.value !== 'playing' || exploded.value) return
   if (e.key.length !== 1) return
   e.preventDefault()
   const expect = code.value[pos.value]
@@ -57,7 +70,7 @@ function onKeydown(e) {
       // 拆弹成功，下一关
       score.value += level.value * 50 + Math.round(fuse.value)
       level.value++
-      fuse.value = Math.min(100, fuse.value + 35)
+      fuse.value = Math.min(100, fuse.value + settings.refill)
       playFx('win')
       const bomb = document.querySelector('.bomb')
       if (bomb) {
@@ -79,6 +92,7 @@ async function explode() {
   exploded.value = true
   playFx('boom')
   await new Promise(r => setTimeout(r, 700))  // 先看爆炸动画再结算
+  if (disposed) return
   state.value = 'over'
   playFx('lose')
   const dur = (Date.now() - startedAt.value) / 1000
@@ -86,7 +100,7 @@ async function explode() {
   const { unlocked } = await saveLog({ kind: 'game', game: 'bomb', result: { score: score.value, accuracy: acc, durationSec: dur, activeSec: dur } })
   unlocked.forEach(a => message.info(`${a.icon} 解锁成就：${a.title}`))
 }
-onBeforeUnmount(() => clearInterval(timer))
+onBeforeUnmount(() => { disposed = true; clearInterval(timer) })
 </script>
 
 <template>
@@ -94,7 +108,7 @@ onBeforeUnmount(() => clearInterval(timer))
     <template #setup>
       <n-space vertical align="center">
         <p style="opacity:.6">在引线烧完前打出拆弹密码！打错字符引线会加速缩短。</p>
-        <n-button type="primary" size="large" @click="start">开始拆弹</n-button>
+        <n-button type="primary" size="large" :loading="loading" @click="start">开始拆弹</n-button>
       </n-space>
     </template>
     <template #over><p>坚持到了第 {{ level }} 关 💥</p></template>

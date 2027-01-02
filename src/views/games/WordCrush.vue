@@ -1,4 +1,5 @@
 <script setup>
+import { gameSettings } from '../../lib/gameConfig'
 // 🌊 文字消消乐：文字块下落，打对消除，连击奖励，速度随关卡提升
 import { ref, onBeforeUnmount } from 'vue'
 import { NButton, NRadioGroup, NRadioButton, NSpace, useMessage } from 'naive-ui'
@@ -9,6 +10,8 @@ import { playFx } from '../../lib/sound'
 import { saveLog } from '../../lib/records'
 import GameShell from './GameShell.vue'
 
+const { settings } = defineProps({ settings: { type: Object, default: () => gameSettings('crush') } })
+
 const message = useMessage()
 const state = ref('ready')
 const mode = ref('en')
@@ -17,7 +20,7 @@ const combo = ref(0)
 const maxCombo = ref(0)
 const level = ref(1)
 const blocks = ref([])  // {id, word, typed, x, y, speed, hue}
-const lives = ref(5)
+const lives = ref(settings.lives)
 const hits = ref(0)
 const misses = ref(0)
 const startedAt = ref(0)
@@ -54,21 +57,27 @@ function spawn() {
   blocks.value.push({
     id: idSeq++, word: words[Math.floor(Math.random() * words.length)], typed: 0,
     x: 80 + Math.random() * (W.value - 160), y: -28,
-    speed: 0.3 + level.value * 0.1 + Math.random() * 0.15,
+    speed: settings.speed + (level.value - 1) * 0.1 + Math.random() * 0.15,
     hue: Math.floor(Math.random() * 360),
   })
 }
 
+const loading = ref(false)
+let disposed = false
 async function start() {
-  const bank = await getGameWords()
+  if (loading.value || state.value === 'playing') return
+  loading.value = true
+  const bank = await getGameWords().catch(() => GAME_WORDS)
+  loading.value = false
+  if (disposed) return
   WORDS.value = { ...bank, en: bank.arcade || bank.en }
   W.value = Math.min(1200, Math.max(160, (document.querySelector('.shell')?.clientWidth || 940) - 8))
   H.value = Math.min(620, Math.max(460, Math.round(window.innerHeight * 0.58)))
   state.value = 'playing'
-  score.value = 0; combo.value = 0; maxCombo.value = 0; level.value = 1; lives.value = 5
+  score.value = 0; combo.value = 0; maxCombo.value = 0; level.value = 1; lives.value = settings.lives
   blocks.value = []; hits.value = 0; misses.value = 0
   startedAt.value = Date.now()
-  spawnTimer = setInterval(() => { spawn(); if (score.value > level.value * 150) level.value++ }, Math.max(800, 1800 - level.value * 90))
+  spawnTimer = setInterval(spawn, 1710)
   loop()
   setTimeout(() => document.getElementById('crush-input')?.focus(), 50)
 }
@@ -81,7 +90,7 @@ function loop() {
       blocks.value = blocks.value.filter(x => x.id !== b.id)
       lives.value--; combo.value = 0
       playFx('boom')
-      if (lives.value <= 0) gameOver()
+      if (lives.value <= 0) return gameOver()
     }
   }
 }
@@ -107,6 +116,7 @@ function handleInput(e) {
       const bonus = combo.value >= 3 ? combo.value * 5 : 0
       const pts = target.word.length * 10 + bonus
       score.value += pts
+      level.value = 1 + Math.floor(score.value / settings.levelStep)
       hits.value++
       crushFx(target, pts)
       playFx('pop')
@@ -133,7 +143,7 @@ async function gameOver() {
   const { unlocked } = await saveLog({ kind: 'game', game: 'crush', result: { score: score.value, accuracy: acc, durationSec: dur, activeSec: dur } })
   unlocked.forEach(a => message.info(`${a.icon} 解锁成就：${a.title}`))
 }
-onBeforeUnmount(() => { cancelAnimationFrame(raf); clearInterval(spawnTimer) })
+onBeforeUnmount(() => { disposed = true; cancelAnimationFrame(raf); clearInterval(spawnTimer) })
 </script>
 
 <template>
@@ -147,7 +157,7 @@ onBeforeUnmount(() => { cancelAnimationFrame(raf); clearInterval(spawnTimer) })
           <n-radio-button value="zh">中文词语</n-radio-button>
         </n-radio-group>
         <p style="opacity:.6">打出方块上的内容消除它！连续消除 3 次以上触发连击奖励。</p>
-        <n-button type="primary" size="large" @click="start">开始游戏</n-button>
+        <n-button type="primary" size="large" :loading="loading" @click="start">开始游戏</n-button>
       </n-space>
     </template>
     <template #over>

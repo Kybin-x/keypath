@@ -1,4 +1,5 @@
 <script setup>
+import { gameSettings } from '../../lib/gameConfig'
 import { nextTick, onBeforeUnmount, ref } from 'vue'
 import { NButton, NRadioButton, NRadioGroup } from 'naive-ui'
 import { getGameWords } from '../../lib/gameWords'
@@ -7,6 +8,8 @@ import { GAME_WORDS } from '../../data/texts'
 import { useGameRound } from '../../lib/gameRound'
 import { playFx, playKey } from '../../lib/sound'
 import GameShell from './GameShell.vue'
+
+const { settings } = defineProps({ settings: { type: Object, default: () => gameSettings('garden') } })
 
 const { state, score, status, begin, finish } = useGameRound('garden')
 const lang = ref('en')
@@ -18,7 +21,7 @@ const typed = ref('')
 const flowers = ref(0)
 const combo = ref(0)
 const longest = ref(0)
-const seconds = ref(60)
+const seconds = ref(settings.seconds)
 const missed = ref(false)
 const colors = ['#ff9ca9','#ffdc6d','#bbadff','#fcac73','#f593df']
 let pool, deadline, timer, errors, hits, disposed = false
@@ -43,12 +46,12 @@ async function start() {
   begin()
   errors = hits = combo.value = longest.value = flowers.value = 0
   missed.value = false
-  seconds.value = 60
+  seconds.value = settings.seconds
   nextWord()
   await nextTick()
   if (disposed) return
   input.value.focus()
-  deadline = Date.now() + 60000
+  deadline = Date.now() + settings.seconds * 1000
   timer = setInterval(tick, 100)
 }
 function tick() {
@@ -57,7 +60,7 @@ function tick() {
   if (!seconds.value) {
     clearInterval(timer)
     accuracy.value = hits ? Math.round(hits * 100 / (hits + errors)) : 0
-    finish(lang.value, { durationSec: 60, cpm: hits, wpm: Math.round(hits / 5), accuracy: accuracy.value, errors })
+    finish(lang.value, { durationSec: settings.seconds, cpm: Math.round(hits * 60 / settings.seconds), wpm: Math.round(hits * 12 / settings.seconds), accuracy: accuracy.value, errors })
   }
 }
 function read(e) {
@@ -79,7 +82,7 @@ function read(e) {
       flowers.value++
       combo.value++
       longest.value = Math.max(longest.value, combo.value)
-      score.value += word.value.length * (lang.value === 'zh' ? 10 : 5) + Math.min(10, combo.value - 1) * 2
+      score.value += word.value.length * (lang.value === 'zh' ? 10 : 5) + Math.min(settings.bonus, (combo.value - 1) * 2)
       playFx('pop')
       nextWord()
       break
@@ -92,7 +95,7 @@ onBeforeUnmount(() => { disposed = true; clearInterval(timer) })
 <template>
   <GameShell game="garden" title="萤火花园" :state="state" :score="score" :extra="state === 'ready' ? '' : '剩余 ' + seconds + ' 秒'" @restart="start">
     <template #setup>
-      <h2>用 60 秒种一座花园</h2>
+      <h2>用 {{ settings.seconds }} 秒种一座花园</h2>
       <p>输入完整词语，花朵就会绽放。连续拼对有额外奖励，打错后从当前字继续。</p>
       <n-radio-group v-model:value="lang" :disabled="loading">
         <n-radio-button value="en">英文单词</n-radio-button>
@@ -101,7 +104,7 @@ onBeforeUnmount(() => { disposed = true; clearInterval(timer) })
       <p><n-button type="primary" size="large" :loading="loading" @click="start">开始种花</n-button></p>
     </template>
     <div class="garden" @click="input?.focus()">
-      <div class="bar" :style="{ width: seconds / 60 * 100 + '%' }"></div>
+      <div class="bar" :style="{ width: seconds / settings.seconds * 100 + '%' }"></div>
       <div>已开花 {{ flowers }} 朵　·　连续 {{ combo }} 词</div>
       <div class="word"><span>{{ typed }}</span>{{ word.slice(typed.length) }}</div>
       <div v-if="lang === 'en'" class="meaning">{{ gloss(word, meanings) || '暂无释义' }}</div>

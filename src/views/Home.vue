@@ -4,16 +4,14 @@ import { NCard, NButton, NSpin } from 'naive-ui'
 import { useUserStore } from '../stores/user'
 import { supabase, dbAvailable } from '../lib/supabase'
 import { serverClock } from '../lib/taskTime'
-import { localDay } from '../lib/records'
+import StudentProgress from '../components/StudentProgress.vue'
 import SiteIcon from '../components/SiteIcon.vue'
 import { games } from '../data/games'
 
 const user = useUserStore()
 const loading = ref(false)
 const pendingTasks = ref([])
-const stats = ref({ best: 0, count: 0, streak: 0, today: 0 })
 const failed = ref(false)
-const target = 3
 
 onMounted(async () => {
   if (!user.isStudent) return
@@ -23,26 +21,8 @@ onMounted(async () => {
     const uid = user.user.id
     const clock = await serverClock()
     const now = new Date(clock())
-    const start = new Date(now)
-    start.setHours(0, 0, 0, 0)
-    const [ts, logs, total, ck, today, recs] = await Promise.all([
-      supabase.from('task_students').select('task_id').eq('student_id', uid),
-      supabase.from('practice_logs').select('cpm').eq('user_id', uid).eq('kind', 'practice').order('cpm', { ascending: false }).limit(1),
-      supabase.from('practice_logs').select('id', { count: 'exact', head: true }).eq('user_id', uid),
-      supabase.from('checkins').select('day').eq('user_id', uid).order('day', { ascending: false }).limit(60),
-      supabase.from('practice_logs').select('id', { count: 'exact', head: true }).eq('user_id', uid).gte('created_at', start.toISOString()).or('cpm.gt.0,score.gt.0'),
-      supabase.from('task_records').select('id', { count: 'exact', head: true }).eq('student_id', uid).eq('completed', true).gte('submitted_at', start.toISOString()),
-    ])
-    if ([ts, logs, total, ck, today, recs].some(r => r.error)) failed.value = true
-    let streak = 0
-    const d = new Date(now)
-    if (ck.data?.[0]?.day !== localDay(d)) d.setDate(d.getDate() - 1)
-    for (const row of ck.data || []) {
-      if (row.day !== localDay(d)) break
-      streak++
-      d.setDate(d.getDate() - 1)
-    }
-    stats.value = { best: logs.data?.[0]?.cpm || 0, count: total.count || 0, streak, today: (today.count || 0) + (recs.count || 0) }
+    const ts = await supabase.from('task_students').select('task_id').eq('student_id', uid)
+    if (ts.error) throw ts.error
     const ids = (ts.data || []).map(r => r.task_id)
     if (ids.length) {
       const { data: tasks, error } = await supabase.from('tasks').select('id,title,deadline,duration_sec,target_cpm')
@@ -68,7 +48,7 @@ const entries = computed(() => [
 </script>
 
 <template>
-  <div class="home">
+  <div class="home" :class="{ student:user.isStudent }">
     <section class="hero">
       <img class="sky" fetchpriority="high" src="/brand/flight.webp" alt="">
       <div class="welcome">
@@ -85,20 +65,9 @@ const entries = computed(() => [
         </div>
       </div>
     </section>
-    <n-spin v-if="user.isStudent" :show="loading">
-      <n-card v-if="failed">部分学习数据暂时无法加载，请稍后刷新。<router-link to="/tasks">查看我的任务</router-link></n-card>
-      <n-card v-else>
-        <div class="stats">
-          <div>
-            <b>{{ stats.today >= target ? '今日目标已达成' : '今日目标' }}　{{ stats.today }} / {{ target }} 次</b>
-            <progress :max="target" :value="stats.today" aria-label="今日目标"></progress>
-            <small>有效自由练习、游戏和已完成的任务均计入</small>
-          </div>
-          <div><small>连续打卡</small><b>{{ stats.streak }} 天</b></div>
-          <div><small>自由练习最佳</small><b>{{ Math.round(stats.best) }} CPM</b></div>
-          <div><small>练习与游戏</small><b>{{ stats.count }} 次</b></div>
-        </div>
-      </n-card>
+    <StudentProgress v-if="user.isStudent" :key="user.user.id" :uid="user.user.id"/>
+    <n-spin v-if="user.isStudent && (loading || failed || pendingTasks.length)" :show="loading">
+      <n-card v-if="failed">任务列表暂时无法加载。<router-link to="/tasks">查看我的任务</router-link></n-card>
       <n-card v-if="pendingTasks.length" title="待完成任务" style="margin-top:16px">
         <template #header-extra><router-link to="/tasks">全部 {{ pendingTasks.length }} 项 →</router-link></template>
         <div v-for="t in pendingTasks.slice(0,3)" :key="t.id" class="task-row">
@@ -135,6 +104,7 @@ const entries = computed(() => [
 <style scoped>
 .home { container-type:inline-size; }
 .hero { position:relative; isolation:isolate; overflow:hidden; display:flex; align-items:center; padding:30px 5.2%; min-height:clamp(260px,25cqi,330px); border-radius:26px; background:linear-gradient(100deg,#e0f4ff,#c8eaff); box-shadow:0 6px 24px #24448309; }
+@container(min-width:951px) { .student .hero { min-height:245px; padding-block:20px; } }
 .sky { position:absolute; inset:0 0 0 auto; height:100%; width:auto; max-width:107%; object-fit:cover; object-position:75% center; mask-image:linear-gradient(90deg,transparent,#000 27%); z-index:-1; }
 .welcome { width:52%; }
 [data-theme=dark] .hero { background:linear-gradient(90deg,#202d49,#34456a); }
@@ -152,10 +122,8 @@ a { color:var(--kp-primary); }
 .actions .start { background:linear-gradient(110deg,#2c79ff,#2158de); color:white; box-shadow:0 5px 16px #1d60e834; }
 .actions a:hover,.links a:hover { transform:translateY(-3px); }
 .task-row { justify-content:space-between; padding:10px 0; flex-wrap:wrap; border-top:1px solid var(--kp-line); overflow-wrap:anywhere; }
-.stats,.links { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:clamp(12px,1.6cqi,22px); }
+.links { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:clamp(12px,1.6cqi,22px); }
 .home :deep(.n-spin-container) { margin-top:18px; }
-.stats { grid-template-columns:2fr repeat(3,1fr); align-items:center; }
-progress { display:block; width:95%; accent-color:var(--kp-primary); height:12px; margin:7px 0; }
 h2 { margin:0; font-size:clamp(19px,2cqi,24px); font-weight:750; }
 .home>h2,.section-head { margin:clamp(23px,2.3cqi,32px) 0 14px; }
 .section-head,.feature { justify-content:space-between; }
@@ -178,7 +146,7 @@ small { color:var(--kp-muted); font-size:clamp(13px,1.08cqi,14px); margin-top:6p
   .links a:hover img { transform:scale(1.055); }
 }
 @container(max-width:950px) {
-  .entries,.stats { grid-template-columns:1fr 1fr; }
+  .entries { grid-template-columns:1fr 1fr; }
   .entries img { width:62px; }
   .feature { padding:12px; }
   .feature svg { display:none; }
@@ -194,8 +162,6 @@ small { color:var(--kp-muted); font-size:clamp(13px,1.08cqi,14px); margin-top:6p
   p { font-size:14px; margin:8px 0 16px; }
   .actions { gap:8px; }
   .actions a { padding:9px 13px; gap:5px; }
-  .stats { grid-template-columns:repeat(3,minmax(0,1fr)); }
-  .stats > :first-child { grid-column:1/-1; }
   .entries a { flex-direction:column-reverse; align-items:start; padding:13px; }
   .entries img { width:48px; }
   .features { grid-template-columns:1fr; }

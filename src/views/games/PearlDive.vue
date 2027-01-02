@@ -1,4 +1,5 @@
 <script setup>
+import { gameSettings } from '../../lib/gameConfig'
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { NButton } from 'naive-ui'
 import GameShell from './GameShell.vue'
@@ -8,7 +9,9 @@ import { gloss } from '../../lib/english'
 import { GAME_WORDS } from '../../data/texts'
 import { playFx, playKey } from '../../lib/sound'
 
-const total = 8
+const { settings } = defineProps({ settings: { type: Object, default: () => gameSettings('reef') } })
+
+const total = settings.total
 const { state, score, status, begin, finish } = useGameRound('reef')
 const loading = ref(false)
 const input = ref(null)
@@ -56,7 +59,8 @@ async function start() {
 function hint() {
   if (solved.value || revealed.value >= card.value.word.length) return
   revealed.value = Math.max(typed.value, revealed.value) + 1
-  penalty.value += 4
+  penalty.value += settings.hintCost
+  review.value.add(card.value.word)
   message.value = '已显示一个字母，请继续拼写'
   input.value.focus()
 }
@@ -106,8 +110,8 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer) })
     :extra="state === 'ready' ? '' : '珍珠 ' + pearls + ' / ' + total">
     <template #setup>
       <h2>看中文，拼英文</h2>
-      <p>驾驶小潜艇，每拼对一个单词就能捡到一颗珍珠。收集 8 颗，抵达海底宝藏。</p>
-      <p>每词 25 分，提示一次扣 4 分，输错一次扣 2 分，最低得 5 分。不限时，可以慢慢想。</p>
+      <p>驾驶小潜艇，每拼对一个单词就能捡到一颗珍珠。收集 {{ total }} 颗，抵达海底宝藏。</p>
+      <p>每词 25 分，提示一次扣 {{ settings.hintCost }} 分，输错一次扣 2 分，最低得 5 分。不限时，可以慢慢想。</p>
       <n-button type="primary" size="large" :loading="loading" @click="start">开始潜水</n-button>
     </template>
     <div class="reef" @click="input?.focus()">
@@ -126,13 +130,13 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer) })
           <input ref="input" aria-label="拼写英文单词" :disabled="state !== 'playing'" placeholder="在这里输入英文"
             autocomplete="off" autocapitalize="off" spellcheck="false" autocorrect="off"
             @paste.prevent @drop.prevent @input="read" @compositionend="read" />
-          <button :disabled="solved || revealed === card.word.length" @mousedown.prevent @click="hint">提示 −4</button>
+          <button :disabled="solved || revealed === card.word.length" @mousedown.prevent @click="hint">提示{{ settings.hintCost ? ' −' + settings.hintCost : '免费' }}</button>
         </div>
       </div>
-      <img class="sub" src="/art/icons/reef.webp" alt="" :style="{ left: 5 + pearls * 9 + '%' }">
+      <img class="sub" src="/art/icons/reef.webp" alt="" :style="{ left: 5 + pearls / total * 90 + '%', translate: -pearls / total * 100 + '%' }">
     </div>
     <template #over>
-      <b>集齐 8 颗珍珠 · 准确率 {{ accuracy }}%</b>
+      <b>集齐 {{ total }} 颗珍珠 · 准确率 {{ accuracy }}%</b>
       <div v-if="review.size" class="review">
         <p>再记一记</p>
         <div v-for="w in review" :key="w"><b>{{ w }}</b>　{{ deck.find(c => c.word === w).meaning }}</div>
@@ -145,7 +149,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer) })
 
 <style scoped>
 .reef { position:relative; overflow:hidden; border-radius:22px; background:url('/art/lagoon.webp') center / cover #02588d; min-height:clamp(460px,66vh,650px); display:grid; grid-template-columns:minmax(0,1fr); align-content:center; justify-items:center; padding:24px 10px 100px; color:white; text-align:center; }
-.pearls { display:flex; max-width:100%; box-sizing:border-box; gap:clamp(4px,2vw,10px); padding:10px 18px; background:#00346094; border-radius:40px; margin-bottom:14px; }
+.pearls { display:flex; flex-wrap:wrap; justify-content:center; max-width:100%; box-sizing:border-box; gap:clamp(4px,2vw,10px); padding:10px 18px; background:#00346094; border-radius:40px; margin-bottom:14px; }
 i { display:block; width:18px; height:18px; border-radius:50%; border:1px solid #b7faffaf; box-shadow:inset 3px 4px 5px #ffffff55; }
 .lit { background:radial-gradient(circle at 35% 30%,white,#fef9c2 36%,#ffc49e); box-shadow:0 0 14px #ffde9c; animation:catch .5s; }
 .clue { overflow-wrap:anywhere; position:relative; background:linear-gradient(170deg,#03395dde,#071c48ed); border:1px solid #9defef91; box-shadow:0 16px 60px #04145645; border-radius:22px; padding:24px clamp(10px,3vw,42px); width:min(100%,510px); box-sizing:border-box; }
@@ -159,7 +163,7 @@ i { display:block; width:18px; height:18px; border-radius:50%; border:1px solid 
 input { min-width:0; width:58%; color:#062749; background:white; text-align:center; font-size:16px; }
 .controls button { background:#ffe19b; font-weight:bold; cursor:pointer; color:#64421a; }
 .controls button:disabled { opacity:.55; cursor:default; }
-.sub { width:clamp(68px,12%,125px); position:absolute; bottom:2%; transition:left .8s; animation:bob 2s infinite alternate ease-in-out; }
+.sub { width:clamp(68px,12%,125px); position:absolute; bottom:2%; transition:left .8s, translate .8s; animation:bob 2s infinite alternate ease-in-out; }
 .bubbles i { position:absolute; bottom:-25px; animation:rise 8s infinite linear; pointer-events:none; }
 .review { max-height:160px; overflow:auto; margin:6px auto; }
 .review p { margin:0; opacity:.7; }

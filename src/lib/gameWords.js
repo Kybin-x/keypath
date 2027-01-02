@@ -4,6 +4,7 @@ import { gloss, loadGlossary, normalize } from './english'
 import { supabase, dbAvailable } from './supabase'
 import { GAME_WORDS, EN_MEANINGS } from '../data/texts'
 
+import { fetchAllRows } from './pagination'
 let cache = null
 
 export function getGameWords() {
@@ -26,7 +27,7 @@ async function loadWords() {
       const { data: cls } = await supabase.from('classes').select('teacher_id').eq('id', u.user.class_id).maybeSingle()
       classTeacherId = cls?.teacher_id || null
     }
-    const { data: rows } = await supabase.from('words').select('word, meaning, owner_id, is_global')
+    const rows = await fetchAllRows(() => supabase.from('words').select('word, meaning, owner_id, is_global').order('created_at').order('id'))
     if (rows?.length) {
       const visible = rows.filter(r => r.is_global !== false || r.owner_id === u.user?.id || (classTeacherId && r.owner_id === classTeacherId))
       if (visible.length) {

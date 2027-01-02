@@ -1,4 +1,5 @@
 <script setup>
+import AchievementBadge from './AchievementBadge.vue'
 // 成绩展示卡片 + 成就解锁提示
 import { computed } from 'vue'
 import { NCard, NButton, NTag, NSpace } from 'naive-ui'
@@ -44,7 +45,7 @@ const items = computed(() => [
       </div>
     </div>
     <div v-if="unlocked.length" class="achievements">
-      <n-tag v-for="a in unlocked" :key="a.id" type="warning" round size="large">{{ a.icon }} 解锁成就：{{ a.title }}</n-tag>
+      <n-tag v-for="a in unlocked" :key="a.id" type="warning" round size="large"><AchievementBadge :badge="a" :size="29"/> 解锁成就：{{ a.title }}</n-tag>
     </div>
     <div v-if="saveStatus === 'saving'" class="guest-tip">正在保存成绩，请稍候…</div>
     <div v-else-if="saveStatus === 'error'" class="guest-tip" role="alert">

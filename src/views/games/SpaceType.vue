@@ -1,19 +1,21 @@
 <script setup>
+import { gameSettings } from '../../lib/gameConfig'
 // 🚀 太空射击：敌机带字母/单词，打出内容击落；难度递增；中英文切换
-import { ref, onMounted, onBeforeUnmount, computed } from 'vue'
+import { ref, onBeforeUnmount, computed } from 'vue'
 import { NButton, NRadioGroup, NRadioButton, NSpace, useMessage } from 'naive-ui'
 import { GAME_WORDS } from '../../data/texts'
 import { getGameWords } from '../../lib/gameWords'
-import { supabase, dbAvailable } from '../../lib/supabase'
 import { playFx } from '../../lib/sound'
 import { saveLog } from '../../lib/records'
 import GameShell from './GameShell.vue'
+
+const { settings } = defineProps({ settings: { type: Object, default: () => gameSettings('space') } })
 
 const message = useMessage()
 const state = ref('ready') // ready | playing | over
 const mode = ref('en')     // en | zh | letters
 const score = ref(0)
-const lives = ref(3)
+const lives = ref(settings.maxLives)
 const level = ref(1)
 const enemies = ref([])    // {id, word, typed, x, y, speed}
 const input = ref('')
@@ -27,16 +29,6 @@ const arena = ref(null)
 const WORDS = ref(GAME_WORDS)
 const composing = ref(false)
 const effects = ref([])   // 射击特效 {id, type: laser|boom, ...}
-
-const cfg = ref({ baseSpeed: 0.35, speedIncrement: 0.12, spawnBase: 2000, levelScoreStep: 100, maxLives: 3 })
-async function loadConfig() {
-  try {
-    if (!(await dbAvailable())) return
-    const { data } = await supabase.from('app_config').select('value').eq('key', 'game_config').maybeSingle()
-    if (data?.value?.spaceType) Object.assign(cfg.value, data.value.spaceType)
-  } catch { /* 使用默认值 */ }
-}
-onMounted(loadConfig)
 
 function addEffect(fx, ttl) {
   const id = idSeq++
@@ -63,26 +55,28 @@ function spawn() {
     id: idSeq++, word, typed: 0,
     x: 80 + Math.random() * (W.value - 160),
     y: -20,
-    speed: cfg.value.baseSpeed + level.value * cfg.value.speedIncrement + Math.random() * 0.2,
+    speed: settings.baseSpeed + (level.value - 1) * settings.speedIncrement + Math.random() * 0.2,
   })
 }
 
+const loading = ref(false)
+let disposed = false
 async function start() {
-  await loadConfig()
-  const bank = await getGameWords()
+  if (loading.value || state.value === 'playing') return
+  loading.value = true
+  const bank = await getGameWords().catch(() => GAME_WORDS)
+  loading.value = false
+  if (disposed) return
   WORDS.value = { ...bank, en: bank.arcade || bank.en }
   // 画布自适应容器宽度（开始时 arena 未渲染，量外层 shell）
   W.value = Math.min(1200, Math.max(160, (document.querySelector('.shell')?.clientWidth || 940) - 8))
   H.value = Math.min(640, Math.max(480, Math.round(window.innerHeight * 0.62)))
   state.value = 'playing'
   effects.value = []
-  score.value = 0; lives.value = cfg.value.maxLives; level.value = 1
+  score.value = 0; lives.value = settings.maxLives; level.value = 1
   enemies.value = []; input.value = ''; hits.value = 0; misses.value = 0
   startedAt.value = Date.now()
-  spawnTimer = setInterval(() => {
-    spawn()
-    if (score.value > level.value * cfg.value.levelScoreStep) level.value++
-  }, Math.max(500, cfg.value.spawnBase - level.value * 100))
+  spawnTimer = setInterval(spawn, settings.spawnBase)
   loop()
   setTimeout(() => document.getElementById('space-input')?.focus(), 50)
 }
@@ -95,7 +89,7 @@ function loop() {
       enemies.value = enemies.value.filter(x => x.id !== e.id)
       lives.value--
       playFx('boom')
-      if (lives.value <= 0) gameOver()
+      if (lives.value <= 0) return gameOver()
     }
   }
 }
@@ -126,6 +120,7 @@ function handleInput(e) {
       }
       enemies.value = enemies.value.filter(x => x.id !== target.id)
       score.value += pts
+      level.value = 1 + Math.floor(score.value / settings.levelScoreStep)
       hits.value++
       playFx('pop')
       e.target.value = ''; input.value = ''
@@ -149,7 +144,7 @@ async function gameOver() {
   unlocked.forEach(a => message.info(`${a.icon} 解锁成就：${a.title}`))
 }
 
-onBeforeUnmount(() => { cancelAnimationFrame(raf); clearInterval(spawnTimer) })
+onBeforeUnmount(() => { disposed = true; cancelAnimationFrame(raf); clearInterval(spawnTimer) })
 </script>
 
 <template>
@@ -162,7 +157,7 @@ onBeforeUnmount(() => { cancelAnimationFrame(raf); clearInterval(spawnTimer) })
           <n-radio-button value="zh">中文词语</n-radio-button>
         </n-radio-group>
         <p style="opacity:.6">打出敌机上的内容并击落它们！敌机落地扣一条命。</p>
-        <n-button type="primary" size="large" @click="start">开始游戏</n-button>
+        <n-button type="primary" size="large" :loading="loading" @click="start">开始游戏</n-button>
       </n-space>
     </template>
 

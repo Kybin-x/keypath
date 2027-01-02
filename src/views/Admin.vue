@@ -10,14 +10,14 @@ import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import * as echarts from 'echarts'
 import {
   NCard, NTabs, NTabPane, NButton, NSpace, NInput, NSelect, NDatePicker, NInputNumber, NSwitch,
-  NRadioGroup, NRadioButton, NTag, NEmpty, NSpin, NModal, NTransfer,
+  NRadioGroup, NRadioButton, NTag, NEmpty, NSpin, NModal, NPagination,
   NTable, useMessage, NCheckbox, NCheckboxGroup, NPopconfirm, NUpload,
 } from 'naive-ui'
 import { supabase } from '../lib/supabase'
 import { useUserStore } from '../stores/user'
-import { GAME_WORDS, EN_MEANINGS } from '../data/texts'
-import { clearGameWordsCache } from '../lib/gameWords'
-import { parseXlsxRows } from '../lib/zip'
+import WordBank from '../components/admin/WordBank.vue'
+import GameConfig from '../components/admin/GameConfig.vue'
+import AchievementConfig from '../components/admin/AchievementConfig.vue'
 import { localDay } from '../lib/records'
 import { fetchAllRows } from '../lib/pagination'
 import { serverClock, taskState } from '../lib/taskTime'
@@ -72,7 +72,7 @@ async function loadAll() {
   }))
   if (version === loadVersion) loading.value = false
 }
-onMounted(() => { loadAll(); loadGameWordsConfig() })
+onMounted(loadAll)
 
 const teacherMap = computed(() => Object.fromEntries(teachers.value.map(t => [t.id, t])))
 const classMap = computed(() => Object.fromEntries(classes.value.map(c => [c.id, c.name])))
@@ -234,11 +234,29 @@ const attendance = ref(null)
 watch(loading, pending => {
   if (!pending && loadFailures.value.includes('今日打卡')) attendance.value = null
 })
-const attendanceOptions = [{ label: '今日已打卡', value: 'yes' }, { label: '今日未打卡', value: 'no' }]
 const filteredStudents = computed(() => students.value.filter(s =>
   (!stuClassFilter.value || s.class_id === stuClassFilter.value) &&
   matches(studentSearch.value, s.student_no, s.name) &&
   (!attendance.value || checked.value.has(s.id) === (attendance.value === 'yes'))))
+
+const studentPage = ref(1)
+const pageSize = 30
+watch(filteredStudents, () => { studentPage.value = 1 })
+const studentTotals = computed(() => {
+  const group = students.value.filter(s => (!stuClassFilter.value || s.class_id === stuClassFilter.value) &&
+    matches(studentSearch.value, s.student_no, s.name))
+  const present = group.filter(s => checked.value.has(s.id)).length
+  return [{label:'学生人数',value:null,count:group.length}, {label:'今日已打卡',value:'yes',count:present}, {label:'今日未打卡',value:'no',count:group.length-present}]
+})
+const finishedByStudent = computed(() => {
+  const map = new Map()
+  for (const r of records.value) {
+    if (r.completed === false) continue
+    if (!map.has(r.student_id)) map.set(r.student_id, new Set())
+    map.get(r.student_id).add(r.task_id)
+  }
+  return map
+})
 
 function keepVisibleSelection(rows, selected) {
   watch(rows, list => {
@@ -331,6 +349,8 @@ const tableTexts = computed(() => visibleTexts.value.filter(t => {
   if (f.source && sourceOf(t) !== f.source) return false
   return true
 }))
+const textPage = ref(1)
+watch(tableTexts, () => { textPage.value = 1 })
 const catFilterOptions = computed(() => [
   ...actualCategories.value.map(c => ({ label: c, value: c })),
   { label: '未分类', value: '__none__' },
@@ -468,110 +488,6 @@ async function saveSharing() {
   if (ok) showSharing.value = false
 }
 
-// ---- 游戏配置：太空射击关卡参数 + 赛跑文稿指定 ----
-const gameFields = [
-  { key: 'baseSpeed', label: '初始速度', hint: '数值越大，敌机移动越快', min: 0.1, max: 2, step: 0.05, precision: 2 },
-  { key: 'speedIncrement', label: '每关速度增量', hint: '每次升级时增加的速度', min: 0, max: 1, step: 0.01, precision: 2 },
-  { key: 'spawnBase', label: '生成间隔（毫秒）', hint: '间隔越短，敌机越密集', min: 500, max: 5000, step: 100 },
-  { key: 'levelScoreStep', label: '升关所需积分', hint: '达到指定积分后进入下一关', min: 20, max: 500, step: 10 },
-  { key: 'maxLives', label: '初始生命值', hint: '每局开始时拥有的生命数', min: 1, max: 10, step: 1 },
-]
-const DEFAULT_GAME_CFG = {
-  spaceType: { baseSpeed: 0.35, speedIncrement: 0.12, spawnBase: 2000, levelScoreStep: 100, maxLives: 3 },
-  racePinnedTextId: null,
-}
-const gameCfg = ref({ ...DEFAULT_GAME_CFG, spaceType: { ...DEFAULT_GAME_CFG.spaceType } })
-async function loadGameConfig() {
-  const { data } = await supabase.from('app_config').select('value').eq('key', 'game_config').maybeSingle()
-  if (data?.value) {
-    gameCfg.value = { ...DEFAULT_GAME_CFG, ...data.value, spaceType: { ...DEFAULT_GAME_CFG.spaceType, ...(data.value.spaceType || {}) } }
-  }
-}
-async function saveGameConfig() {
-  if (gameFields.some(f => gameCfg.value.spaceType[f.key] == null)) return message.warning('请补全太空射击关卡参数')
-  const { error } = await supabase.from('app_config').upsert({ key: 'game_config', value: gameCfg.value, updated_at: new Date().toISOString() })
-  if (error) return message.error('保存失败：' + error.message)
-  message.success('游戏配置已保存，下次开始游戏时生效')
-}
-const raceTextOptions = computed(() => [
-  { label: '随机（按语言）', value: null },
-  ...texts.value.filter(t => t.source === 'builtin').map(t => ({ label: `${t.title}（${t.lang}）`, value: t.id })),
-])
-
-// ---- 词库配置：中文词语（app_config）+ 英文单词带释义（words 表） ----
-const gameWordsZh = ref('')
-const wordPairs = ref('')   // 每行：单词,中文释义
-const wordStats = computed(() => {
-  const pairs = parseWordPairs()
-  return {
-    valid: pairs.length,
-    missing: pairs.filter(p => !p.meaning).length,
-    invalid: wordPairs.value.split('\n').filter(line => line.trim()).length - pairs.length,
-    repeated: pairs.length - new Set(pairs.map(p => p.word.toLowerCase())).size,
-  }
-})
-async function loadGameWordsConfig() {
-  await loadGameConfig()
-  const { data } = await supabase.from('app_config').select('value').eq('key', 'game_words').maybeSingle()
-  gameWordsZh.value = (data?.value?.zh?.length ? data.value.zh : GAME_WORDS.zh).join('\n')
-  try {
-    const { data: rows } = await supabase.from('words').select('word, meaning').eq('owner_id', user.user.id).order('created_at')
-    if (rows?.length) wordPairs.value = rows.map(r => `${r.word},${r.meaning}`).join('\n')
-    else if (user.isSuper) wordPairs.value = Object.entries(EN_MEANINGS).map(([w, m]) => `${w},${m}`).join('\n')
-  } catch { /* words 表未创建 */ }
-}
-async function saveZhWords() {
-  const zh = gameWordsZh.value.split('\n').map(w => w.trim()).filter(Boolean)
-  if (!zh.length) return message.warning('中文词库不能为空')
-  const { error } = await supabase.from('app_config').upsert({ key: 'game_words', value: { zh }, updated_at: new Date().toISOString() })
-  if (error) return message.error('保存失败：' + error.message)
-  clearGameWordsCache()
-  message.success(`中文词库已更新：${zh.length} 个词语`)
-}
-function parseWordPairs() {
-  return wordPairs.value.split('\n').map(l => l.trim()).filter(Boolean).map(l => {
-    const [word, ...rest] = l.split(/[,，\t]/).map(x => x.trim())
-    return { word, meaning: rest.join(' ') || '' }
-  }).filter(p => p.word && /^[a-zA-Z' -]+$/.test(p.word))
-}
-async function saveWordPairs() {
-  const pairs = parseWordPairs()
-  if (!pairs.length) return message.warning('没有有效的单词行，格式：单词,中文释义')
-  const noMeaning = pairs.filter(p => !p.meaning).length
-  await supabase.from('words').delete().eq('owner_id', user.user.id)
-  const { error } = await supabase.from('words').insert(pairs.map(p => ({ ...p, owner_id: user.user.id, is_global: user.isSuper })))
-  if (error) return message.error('保存失败：' + error.message + '（若提示表不存在，请在 Supabase 运行最新 schema.sql）')
-  clearGameWordsCache()
-  message.success(`单词词库已保存：${pairs.length} 个单词${noMeaning ? `（${noMeaning} 个缺少释义）` : ''}${user.isSuper ? '，全站可用' : '，对你的班级生效'}`)
-}
-function downloadWordTemplate() {
-  const csv = '﻿单词,中文释义\ncat,猫\ndog,狗\nspeed,速度\n'
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }))
-  a.download = '单词词库导入模板.csv'
-  a.click()
-}
-async function importWordsFile({ file }) {
-  try {
-    const f = file.file
-    let lines = []
-    if (f.name.endsWith('.xlsx')) {
-      const rows = await parseXlsxRows(f)
-      lines = rows.map(r => `${r[0]},${r[1] || ''}`)
-    } else {
-      let text = await f.text()
-      lines = text.replace(/^﻿/, '').split('\n')
-    }
-    lines = lines.map(l => l.trim()).filter(l => l && !/单词|word/i.test(l.split(/[,，\t]/)[0]))
-    wordPairs.value = lines.join('\n')
-    message.info(`已读取 ${lines.length} 行，请核对后点击保存`)
-  } catch (e) { message.error('文件解析失败：' + e.message) }
-  return false
-}
-function resetWordPairs() {
-  wordPairs.value = Object.entries(EN_MEANINGS).map(([w, m]) => `${w},${m}`).join('\n')
-  gameWordsZh.value = GAME_WORDS.zh.join('\n')
-}
 async function deleteText(t) {
   await mutateTexts([t], null, '文稿已删除')
 }
@@ -833,14 +749,8 @@ async function exportTaskAllCsv(task) {
   a.click()
 }
 
-// ---- 成就配置 ----
-const achievementSearch = ref('')
-const visibleAchievements = computed(() => achievements.value.filter(a => matches(achievementSearch.value, a.title, a.description)))
-async function saveAch(a) {
-  if (!a.title.trim() || a.threshold == null) return message.warning('请填写成就名称和阈值')
-  const { error } = await supabase.from('achievements').update({ title: a.title, description: a.description, threshold: a.threshold, icon: a.icon }).eq('id', a.id)
-  if (error) return message.error(error.message)
-  message.success('已保存')
+function updateBadge(badge) {
+  achievements.value = achievements.value.map(a => a.id === badge.id ? badge : a)
 }
 
 const LANGS = [{ label: '中文', value: 'zh' }, { label: '英文', value: 'en' }, { label: '数字符号', value: 'num' }, { label: '混合', value: 'mix' }]
@@ -929,13 +839,21 @@ function taskTag(t) { return STATUS_TAG[taskStatus(t)] }
           <template #tab><SiteIcon name="users" :size="17"/>学生管理</template>
           <AdminToolbar v-model="studentSearch" placeholder="搜索学号或姓名" :count="'共 ' + filteredStudents.length + ' 名学生'">
             <n-select v-model:value="stuClassFilter" filterable clearable placeholder="全部班级" :options="classOptions" />
-            <n-select v-model:value="attendance" clearable placeholder="今日打卡情况" :options="attendanceOptions" :disabled="loadFailures.includes('今日打卡')" />
+
             <template #actions>
               <n-button type="primary" @click="showImport = !showImport">{{ showImport ? '收起导入' : '批量导入学生' }}</n-button>
             </template>
           </AdminToolbar>
+          <div class="roster-summary">
+            <button v-for="(item,i) in studentTotals" :key="item.label"
+              :aria-pressed="attendance === item.value" :disabled="i > 0 && loadFailures.includes('今日打卡')"
+              @click="attendance = item.value">
+              <SiteIcon :name="['users','calendar','profile'][i]" :size="22"/>
+              {{ item.label }} <b>{{ i > 0 && loadFailures.includes('今日打卡') ? '—' : item.count }}</b>
+            </button>
+          </div>
           <div style="margin-bottom: 14px">
-            <n-card v-if="showImport" size="small">
+            <n-card v-if="showImport"  size="small">
               <p style="opacity:.65;font-size:13px;margin-top:0">每行一名学生：<code>学号,姓名,班级</code>（支持逗号/Tab 分隔，班级不存在会自动创建；默认密码 123）</p>
               <n-space style="margin-bottom: 10px">
                 <n-button size="small" @click="downloadTemplate">📥 下载导入模板</n-button>
@@ -955,7 +873,7 @@ function taskTag(t) { return STATUS_TAG[taskStatus(t)] }
                 确定删除「{{ classMap[stuClassFilter] }}」及该班所有学生？此操作不可撤销。
               </n-popconfirm>
               <template v-if="stuSelected.size > 0">
-                <n-tag type="warning">已选 {{ stuSelected.size }} 人</n-tag>
+                <n-tag type="warning">所有页已选 {{ stuSelected.size }} 人</n-tag>
                 <n-popconfirm @positive-click="bulkDeleteStudents">
                   <template #trigger><n-button size="small" type="error">批量删除</n-button></template>
                   确定删除选中的 {{ stuSelected.size }} 名学生？所有成绩也会删除。
@@ -963,36 +881,40 @@ function taskTag(t) { return STATUS_TAG[taskStatus(t)] }
                 <n-button size="small" @click="stuSelected = new Set()">取消选择</n-button>
               </template>
             </n-space>
-            <div class="table-scroll"><n-table size="small">
+            <div class="table-scroll roster"><n-table size="small">
               <thead>
                 <tr>
                   <th style="width:36px">
-                    <n-checkbox :checked="allSelected" :indeterminate="someSelected" @update:checked="toggleAll" />
+                    <n-checkbox aria-label="全选所有页的筛选结果" title="全选所有页的筛选结果" :checked="allSelected" :indeterminate="someSelected" @update:checked="toggleAll" />
                   </th>
-                  <th>学号</th><th>姓名</th><th>班级</th><th>今日打卡</th><th>操作</th>
+                  <th>学生 / 学号</th><th>班级</th><th>已完成任务</th><th>今日打卡</th><th>操作</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="s in filteredStudents" :key="s.id" :style="stuSelected.has(s.id) ? 'background:rgba(79,70,229,.06)' : ''">
+                <tr v-for="s in filteredStudents.slice((studentPage-1)*pageSize,studentPage*pageSize)" :key="s.id" :style="stuSelected.has(s.id) ? 'background:rgba(79,70,229,.06)' : ''">
                   <td><n-checkbox :checked="stuSelected.has(s.id)" @update:checked="() => toggleStu(s.id)" /></td>
-                  <td>{{ s.student_no }}</td>
                   <td>
-                    <span @click="viewStu = s" style="cursor:pointer;color:var(--kp-primary,#4F46E5);font-weight:500">{{ s.name }}</span>
+                    <button class="row-link" @click="viewStu = s"><i>{{ s.name?.slice(0,1) }}</i>
+                      <span>{{ s.name }}<small>{{ s.student_no }}</small></span>
+                    </button>
                   </td>
                   <td>{{ classMap[s.class_id] || '—' }}</td>
+                  <td>{{ loadFailures.includes('任务成绩') ? '—' : (finishedByStudent.get(s.id)?.size || 0) + ' 项' }}</td>
                   <td><span v-if="loadFailures.includes('今日打卡')">—</span>
                     <n-tag v-else size="small" round :bordered="false" :type="checked.has(s.id) ? 'success' : 'default'">{{ checked.has(s.id) ? '已打卡' : '未打卡' }}</n-tag>
                   </td>
                   <td>
                     <n-space size="small">
-                      <n-popconfirm @positive-click="resetPwd(s)"><template #trigger><n-button size="tiny">重置密码</n-button></template>确认重置 {{ s.name }}（{{ s.student_no }}）的密码？</n-popconfirm>
+                      <n-button size="small" secondary type="primary" @click="viewStu = s">查看成长</n-button>
+                      <n-popconfirm @positive-click="resetPwd(s)"><template #trigger><n-button size="small">重置密码</n-button></template>确认重置 {{ s.name }}（{{ s.student_no }}）的密码？</n-popconfirm>
                       <n-popconfirm @positive-click="removeStudent(s)"><template #trigger><n-button size="tiny" type="error" quaternary>删除</n-button></template>确定删除 {{ s.name }}？所有成绩也会删除。</n-popconfirm>
                     </n-space>
                   </td>
                 </tr>
               </tbody>
             </n-table></div>
-            <n-empty v-if="!filteredStudents.length" description="暂无符合条件的学生" />
+            <n-pagination v-if="filteredStudents.length > pageSize" class="pager" v-model:page="studentPage" :page-size="pageSize" :item-count="filteredStudents.length" :page-slot="5"/>
+            <n-empty v-if="!filteredStudents.length"  description="暂无符合条件的学生" />
           </div>
 
           <!-- 学生打字曲线弹窗 -->
@@ -1029,7 +951,7 @@ function taskTag(t) { return STATUS_TAG[taskStatus(t)] }
           </div>
           <n-card v-if="selectedTexts.length" size="small" style="margin-bottom:12px" aria-label="文稿批量操作">
             <n-space align="center" :size="12">
-              <n-tag type="info">已选 {{ selectedTexts.length }} 篇</n-tag>
+              <n-tag type="info">所有页已选 {{ selectedTexts.length }} 篇</n-tag>
               <n-button size="tiny" :disabled="textBusy" @click="textSelected = new Set()">取消选择</n-button>
               <template v-if="user.isSuper">
                 <span>可见范围</span>
@@ -1050,17 +972,18 @@ function taskTag(t) { return STATUS_TAG[taskStatus(t)] }
           </n-card>
           <div class="table-scroll texts"><n-table size="small">
             <thead><tr><th style="width:36px"><n-checkbox :checked="allTextsSelected" :indeterminate="someTextsSelected"
-              :disabled="textBusy || !selectableTexts.length" aria-label="全选当前筛选结果中的可编辑文稿" @update:checked="toggleAllTexts" /></th><th>标题</th><th>分类</th><th>语言</th><th>难度</th><th>来源</th><th>字数</th><th>可见范围</th><th>操作</th></tr></thead>
+              :disabled="textBusy || !selectableTexts.length" aria-label="全选当前筛选结果中的可编辑文稿" @update:checked="toggleAllTexts" /></th><th>文稿 / 字数</th><th>分类</th><th>难度</th><th>来源</th><th>可见范围</th><th>操作</th></tr></thead>
             <tbody>
-              <tr v-for="t in tableTexts" :key="t.id">
+              <tr v-for="t in tableTexts.slice((textPage-1)*pageSize,textPage*pageSize)" :key="t.id">
                 <td><n-checkbox :checked="textSelected.has(t.id)" :disabled="textBusy || !canEditText(t)"
                   :aria-label="`选择文稿：${t.title}`" @update:checked="checked => toggleText(t, checked)" /></td>
-                <td>{{ t.title }}</td>
-                <td><n-tag v-if="t.category" size="tiny" round>{{ t.category }}</n-tag><span v-else style="opacity:.4">—</span></td>
-                <td>{{ LANGS.find(l => l.value === t.lang)?.label }}</td>
-                <td>{{ ['', '初级', '中级', '高级'][t.difficulty] }}</td>
+                <td><button class="row-link" @click="viewText(t)">
+                  <i :class="t.lang">{{ { zh:'文', en:'Aa', num:'123', mix:'混' }[t.lang] || '文' }}</i>
+                  <span>{{ t.title }}<small>{{ LANGS.find(l => l.value === t.lang)?.label }} · {{ t.content.length }} 字</small></span>
+                </button></td>
+                <td><n-tag v-if="t.category" size="small" :bordered="false">{{ t.category }}</n-tag><span v-else class="muted">未分类</span></td>
+                <td><n-tag size="small" :bordered="false" round :type="['default','success','info','warning'][t.difficulty]">{{ ['', '初级', '中级', '高级'][t.difficulty] }}</n-tag></td>
                 <td>{{ t.source !== 'builtin' ? '学生' : (teacherMap[t.owner_id]?.role === 'teacher' ? `教师·${teacherMap[t.owner_id].name}` : '内置') }}</td>
-                <td>{{ t.content.length }}</td>
                 <td><TextScopeButtons v-if="user.isSuper && t.source === 'builtin'" :scope="textScope(t)" :disabled="textBusy"
                   @select="scope => chooseTextScope([t], scope)" /><span v-else>{{ t.source === 'user' ? '个人文稿' : sharingLabel(t) }}</span></td>
                 <td>
@@ -1075,7 +998,8 @@ function taskTag(t) { return STATUS_TAG[taskStatus(t)] }
               </tr>
             </tbody>
           </n-table></div>
-          <n-empty v-if="!tableTexts.length" description="暂无符合条件的文稿" />
+          <n-pagination v-if="tableTexts.length > pageSize" class="pager" v-model:page="textPage" :page-size="pageSize" :item-count="tableTexts.length" :page-slot="5"/>
+          <n-empty v-if="!tableTexts.length"  description="暂无符合条件的文稿" />
         </n-tab-pane>
 
         <!-- 任务管理 -->
@@ -1141,12 +1065,12 @@ function taskTag(t) { return STATUS_TAG[taskStatus(t)] }
             </div>
             <span v-else>完成情况暂不可用</span>
             <div class="task-actions">
-                <n-button v-if="t.status === 'open' || t.status === 'closed'" size="small" type="info" @click="$router.push(`/admin/live/${t.id}`)">实时大屏</n-button>
-                <n-button size="small" secondary type="primary" @click="viewTask = t">查看成绩</n-button>
-                <n-button size="small" @click="exportTaskAllCsv(t)">导出成绩</n-button>
+                <n-button v-if="t.status === 'open' || t.status === 'closed'" size="small" type="info" @click="$router.push(`/admin/live/${t.id}`)" title="实时大屏" aria-label="实时大屏"><span class="long">实时大屏</span><span class="short">大屏</span></n-button>
+                <n-button size="small" secondary type="primary" @click="viewTask = t" title="查看成绩" aria-label="查看成绩"><span class="long">查看成绩</span><span class="short">成绩</span></n-button>
+                <n-button size="small" @click="exportTaskAllCsv(t)" title="导出成绩" aria-label="导出成绩"><span class="long">导出成绩</span><span class="short">导出</span></n-button>
                 <n-button size="small" @click="editTask(t)">编辑</n-button>
                 <n-button v-if="t.status === 'open' && taskStatus(t) !== 'closed'" size="small" @click="setTaskStatus(t, 'closed')">截止</n-button>
-                <n-button v-if="taskStatus(t) === 'closed'" size="small" type="warning" @click="openReopen(t)">重新开启</n-button>
+                <n-button v-if="taskStatus(t) === 'closed'" size="small" type="warning" @click="openReopen(t)" title="重新开启" aria-label="重新开启"><span class="long">重新开启</span><span class="short">重开</span></n-button>
                 <n-button v-if="taskStatus(t) === 'closed'" size="small" @click="setTaskStatus(t, 'archived')">归档</n-button>
                 <n-button v-if="t.status === 'draft'" size="small" type="primary" @click="setTaskStatus(t, 'open')">发布</n-button>
                 <n-popconfirm @positive-click="deleteTask(t)"><template #trigger><n-button size="small" type="error" quaternary>删除</n-button></template>确定删除任务及其全部成绩？</n-popconfirm>
@@ -1251,94 +1175,21 @@ function taskTag(t) { return STATUS_TAG[taskStatus(t)] }
           </n-modal>
         </n-tab-pane>
 
-        <!-- 词库管理 -->
-        <n-tab-pane name="gamewords">
+        <n-tab-pane name="gamewords" display-directive="show:lazy">
           <template #tab><SiteIcon name="grid" :size="17"/>词库管理</template>
-          <n-card size="small">
-            <n-tabs type="segment" animated>
-              <n-tab-pane name="en" tab="🔤 英文单词词库">
-                <p style="opacity:.65;font-size:13px;margin-top:4px">
-                  供「单词练习」和所有游戏的英文模式使用，打对单词即显示中文释义。每行一个：<code>单词,中文释义</code>。
-                  {{ user.isSuper ? '你保存的单词全站可用。' : '你保存的单词仅对你的班级生效（与全站词库合并）。' }}
-                </p>
-                <n-space style="margin-bottom: 10px" :size="8">
-                  <n-button size="small" @click="downloadWordTemplate">📥 下载 Excel 模板</n-button>
-                  <n-upload :show-file-list="false" accept=".xlsx,.csv,.txt" :custom-request="importWordsFile">
-                    <n-button size="small">📂 从 Excel / CSV 导入</n-button>
-                  </n-upload>
-                  <n-button size="small" @click="resetWordPairs">恢复默认</n-button>
-                </n-space>
-                <n-input v-model:value="wordPairs" type="textarea" :rows="14" placeholder="每行一个：单词,中文释义&#10;cat,猫&#10;speed,速度" />
-                <div class="word-info">
-                  <strong>识别到 {{ wordStats.valid }} 个单词</strong>
-                  <n-tag v-if="wordStats.missing" type="warning" size="small">{{ wordStats.missing }} 个缺少释义</n-tag>
-                  <n-tag v-if="wordStats.invalid" type="error" size="small">{{ wordStats.invalid }} 行格式无效</n-tag>
-                  <n-tag v-if="wordStats.repeated" type="warning" size="small">{{ wordStats.repeated }} 个重复单词</n-tag>
-                  <n-button type="primary" @click="saveWordPairs">保存单词词库</n-button>
-                </div>
-              </n-tab-pane>
-              <n-tab-pane v-if="user.isSuper" name="zh" tab="🀄 中文词语词库">
-                <p style="opacity:.65;font-size:13px;margin-top:4px">供游戏的中文模式使用（太空射击 / 消消乐 / 打地鼠等），每行一个词语。保存后对全体学生生效。</p>
-                <n-input v-model:value="gameWordsZh" type="textarea" :rows="14" placeholder="每行一个词语" />
-                <n-button type="primary" style="margin-top: 10px" @click="saveZhWords">保存中文词库</n-button>
-              </n-tab-pane>
-            </n-tabs>
-          </n-card>
+          <n-tabs v-if="user.isSuper" type="segment">
+            <n-tab-pane name="en" tab="英文单词词库" display-directive="show:lazy"><WordBank english /></n-tab-pane>
+            <n-tab-pane name="zh" tab="中文词语词库" display-directive="show:lazy"><WordBank /></n-tab-pane>
+          </n-tabs>
+          <WordBank v-else english />
         </n-tab-pane>
-
-        <!-- 游戏配置 -->
-        <n-tab-pane v-if="user.isSuper" name="gameconfig">
+        <n-tab-pane v-if="user.isSuper" name="gameconfig" display-directive="show:lazy">
           <template #tab><SiteIcon name="games" :size="17"/>游戏配置</template>
-          <n-card size="small">
-            <n-tabs type="segment" animated>
-              <n-tab-pane name="space" tab="太空射击">
-                <div class="game-caption">
-                  <img src="/art/icons/space.webp" alt="" />
-                  <div><strong>太空射击关卡</strong><div>保存后，学生下一次开始游戏时生效。</div></div>
-                </div>
-                <div class="game-fields">
-                  <label v-for="f in gameFields" :key="f.key">
-                    <strong>{{ f.label }}</strong>
-                    <n-input-number v-model:value="gameCfg.spaceType[f.key]" :min="f.min" :max="f.max" :step="f.step" :precision="f.precision ?? 0" />
-                    <small>{{ f.hint }}</small>
-                  </label>
-                </div>
-                <n-space justify="end">
-                  <n-button @click="gameCfg.spaceType = { ...DEFAULT_GAME_CFG.spaceType }">填入默认参数</n-button>
-                  <n-button type="primary" @click="saveGameConfig">保存游戏配置</n-button>
-                </n-space>
-              </n-tab-pane>
-              <n-tab-pane name="race" tab="赛跑竞速">
-                <div class="game-caption">
-                  <img src="/art/icons/race.webp" alt="" />
-                  <div><strong>赛跑竞速文稿</strong><div>默认按语言随机抽取。指定文稿后，所有玩家和多人房间都会使用该文稿。</div></div>
-                </div>
-                <n-space vertical :size="12" style="max-width:420px">
-                  <n-select v-model:value="gameCfg.racePinnedTextId" filterable :options="raceTextOptions" placeholder="选择指定文稿（默认随机）" clearable />
-                  <n-button type="primary" @click="saveGameConfig">保存游戏配置</n-button>
-                </n-space>
-              </n-tab-pane>
-            </n-tabs>
-          </n-card>
+          <GameConfig :texts="texts" />
         </n-tab-pane>
-
-        <!-- 成就配置 -->
         <n-tab-pane v-if="user.isSuper" name="ach">
           <template #tab><SiteIcon name="star" :size="17"/>成就配置</template>
-          <AdminToolbar v-model="achievementSearch" placeholder="搜索成就名称或说明" :count="'共 ' + visibleAchievements.length + ' 项成就'" />
-          <n-empty v-if="!visibleAchievements.length" description="没有匹配的成就" />
-          <div class="table-scroll"><n-table size="small">
-            <thead><tr><th style="width:60px">图标</th><th style="width:140px">名称</th><th>说明</th><th style="width:100px">阈值</th><th style="width:80px"></th></tr></thead>
-            <tbody>
-              <tr v-for="a in visibleAchievements" :key="a.id">
-                <td><n-input v-model:value="a.icon" size="small" /></td>
-                <td><n-input v-model:value="a.title" size="small" /></td>
-                <td><n-input v-model:value="a.description" size="small" /></td>
-                <td><n-input-number v-model:value="a.threshold" size="small" :show-button="false" /></td>
-                <td><n-button size="tiny" type="primary" @click="saveAch(a)">保存</n-button></td>
-              </tr>
-            </tbody>
-          </n-table></div>
+          <AchievementConfig :items="achievements" @saved="updateBadge" />
         </n-tab-pane>
 
         <!-- 教师账号（超管专属） -->
@@ -1400,7 +1251,7 @@ function taskTag(t) { return STATUS_TAG[taskStatus(t)] }
 .classes article { display:flex; flex-direction:column; background:linear-gradient(150deg,color-mix(in srgb,var(--accent) 7%,transparent),transparent 55%); }
 .classes article:nth-child(3n+2) { --accent:#0aa78f; }
 .classes article:nth-child(3n) { --accent:#9462e9; }
-.classes header,.classes footer,.attendance,.task-title,.schedule,.task-settings,.task-actions,.word-info,.subfilters { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.classes header,.classes footer,.attendance,.task-title,.schedule,.task-settings,.task-actions,.subfilters { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
 .classes header { flex-wrap:nowrap; margin-bottom:auto; }
 .class-icon { width:42px; height:42px; flex:none; background:color-mix(in srgb,var(--accent) 12%,transparent); color:var(--accent); border-radius:13px; display:grid; place-items:center; }
 .classes h3 { font-size:17px; margin:0; overflow-wrap:anywhere; }
@@ -1412,7 +1263,7 @@ function taskTag(t) { return STATUS_TAG[taskStatus(t)] }
 .track { height:6px; border-radius:8px; background:var(--kp-subtle); margin:7px 0 0; }
 .track i { display:block; height:100%; background:var(--accent); border-radius:inherit; }
 .classes footer { margin-top:18px; padding-top:14px; border-top:1px solid var(--kp-line); }
-.task-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(115px,14%) minmax(240px,33%); gap:24px; margin-bottom:12px; align-items:center; }
+.task-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(115px,14%) minmax(490px,max-content); gap:24px; margin-bottom:12px; align-items:center; }
 .task-row.selected { border-color:var(--kp-primary); background:color-mix(in srgb,var(--kp-primary) 4%,transparent); }
 .task-main { display:flex; gap:12px; align-items:center; overflow-wrap:anywhere; }
 .task-main .n-checkbox { flex:none; }
@@ -1422,18 +1273,32 @@ function taskTag(t) { return STATUS_TAG[taskStatus(t)] }
 .task-settings { font-size:12px; }
 .completion .track { --accent:#13b899; margin:6px 0; }
 .completion b { color:var(--kp-text); }
-.task-actions { justify-content:flex-end; gap:8px; }
+.task-actions { justify-content:flex-end; gap:7px; flex-wrap:nowrap; min-width:0; }
+.task-actions .n-button { flex:none; }
 .task-picker { display:grid; grid-template-columns:150px minmax(0,1fr); gap:10px; }
-.game-caption { display:flex; align-items:center; gap:12px; margin:10px 0 18px; color:var(--kp-muted); }
-.game-caption img { width:64px; height:64px; object-fit:contain; }
-.game-caption strong { font-size:18px; color:var(--kp-text); }
-.game-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr)); gap:12px; margin-bottom:20px; }
-.game-fields label { padding:16px; background:var(--kp-subtle); display:grid; gap:12px; border-radius:12px; }
-.game-fields small { color:var(--kp-muted); }
+.roster-summary { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; }
+.roster-summary button,.row-link { font:inherit; color:var(--kp-text); border:none; display:flex; align-items:center; gap:10px; cursor:pointer; }
+.roster-summary button { --tone:var(--kp-primary); padding:13px 18px; border:1px solid transparent; border-radius:13px; background:color-mix(in srgb,var(--tone) 7%,transparent); }
+.roster-summary button:nth-child(2) { --tone:#0aaf8b; }
+.roster-summary button:nth-child(3) { --tone:#e39124; }
+.roster-summary button[aria-pressed=true],.roster-summary button:hover { border-color:var(--tone); }
+.roster-summary b { margin-left:auto; font-size:22px; }
+.roster-summary svg { color:var(--tone); }
+.row-link { text-align:left; background:transparent; font-weight:650; padding:0; overflow-wrap:anywhere; }
+.row-link:hover { color:var(--kp-primary); }
+.row-link small,.muted { display:block; font-size:12px; font-weight:400; color:var(--kp-muted); }
+.row-link i { display:grid; place-items:center; background:#e4efff; color:#295bc1; width:36px; height:36px; flex:none; border-radius:10px; font-style:normal; }
+.roster i { border-radius:50%; }
+.roster tr:nth-child(3n+2) i,.row-link .en { background:#e0f7ee; color:#067e65; }
+.roster tr:nth-child(3n) i,.row-link .num { background:#efe8ff; color:#7144bb; }
+.pager { justify-content:flex-end; margin-top:16px; }
+@media(max-width:680px) {
+  .roster-summary { gap:5px; }
+  .roster-summary button { flex-direction:column; gap:2px; font-size:12px; padding:9px 1px; }
+  .roster-summary b { margin:0; font-size:18px; }
+}
 .subfilters { margin:-5px 0 16px; }
 .subfilters .n-select { width:110px; }
-.word-info { margin-top:14px; }
-.word-info .n-button { margin-left:auto; }
 .table-scroll { overflow-x:auto; max-width:100%; border-radius:12px; }
 .table-scroll .n-table { min-width:660px; }
 .table-scroll.texts .n-table { min-width:960px; }
@@ -1442,12 +1307,12 @@ function taskTag(t) { return STATUS_TAG[taskStatus(t)] }
 .table-scroll td { overflow-wrap:anywhere; }
 .table-scroll tr:hover td { background:var(--kp-subtle); }
 .texts td:nth-child(2) { min-width:160px; font-weight:600; }
-.texts td:last-child { width:235px; }
+.texts td:last-child,.roster td:last-child { width:235px; }
 .teaching :deep(.n-tabs-tab-pad) { max-width:22px; }
 .teaching :deep(.n-tabs-tab__label) { font-size:15px; }
-@media(max-width:1050px) {
+@media(max-width:1140px) {
   .task-row { grid-template-columns:minmax(0,1fr) 120px; gap:14px; }
-  .task-actions { grid-column:1/-1; justify-content:flex-start; }
+  .task-actions { grid-column:1/-1; justify-content:flex-start; overflow-x:auto; padding:3px 0 6px; }
 }
 @media(max-width:650px) {
   .task-row,.task-picker { grid-template-columns:minmax(0,1fr); }
@@ -1456,6 +1321,36 @@ function taskTag(t) { return STATUS_TAG[taskStatus(t)] }
   .completion .track { flex:1; }
   .subfilters .n-select { width:92px; }
   .teaching :deep(.n-tabs-tab__label) { font-size:14px; }
+}
+
+.task-actions .short { display:none; }
+.roster td:nth-child(2) { min-width:150px; }
+.roster small { white-space:nowrap; }
+@media(max-width:720px) {
+  .table-scroll:is(.texts,.roster) .n-table { display:block; min-width:0; border:none; }
+  .table-scroll:is(.texts,.roster) thead th:not(:first-child) { display:none; }
+  .table-scroll:is(.texts,.roster) thead th:first-child { padding:8px 10px; border:none; background:none; }
+  .table-scroll:is(.texts,.roster) thead th:first-child::after { content:'  全选筛选结果'; }
+  .table-scroll:is(.texts,.roster) tbody { display:grid; gap:10px; }
+  .table-scroll:is(.texts,.roster) tbody tr { display:grid; align-items:center; grid-template-columns:22px minmax(0,1fr) minmax(0,36%); gap:10px; border:1px solid var(--kp-line); border-radius:13px; padding:12px; }
+  .table-scroll:is(.texts,.roster) tbody td { display:block; padding:0; border:none; font-size:13px; }
+  .table-scroll:is(.texts,.roster) td:nth-child(2) { min-width:0; }
+  .table-scroll:is(.texts,.roster) td:nth-child(3) { text-align:right; }
+  .texts td:nth-child(3) :deep(.n-tag) { white-space:normal; height:auto; min-height:22px; }
+  .table-scroll:is(.texts,.roster) td:last-child { grid-column:1/-1; width:100%; }
+  .roster td:nth-child(4) { grid-column:1/3; }
+  .roster td:nth-child(4)::before { content:'已完成任务  '; color:var(--kp-muted); }
+  .roster td:nth-child(5) { justify-self:end; }
+  .table-scroll.texts tbody tr { grid-template-columns:22px auto minmax(0,1fr) minmax(0,34%); }
+  .texts td:nth-child(2) { grid-column:2/4; }
+  .texts td:nth-child(4) { grid-column:1/3; }
+  .texts td:nth-child(6) { justify-self:end; }
+}
+@media(max-width:620px) {
+  .task-actions .short { display:inline; }
+  .task-actions .long { display:none; }
+  .task-actions { gap:4px; }
+  .task-actions .n-button { flex:1; padding-inline:0; font-size:12px; min-width:29px; max-width:58px; height:34px; }
 }
 
 .tf-field { display: flex; align-items: center; gap: 8px; }
