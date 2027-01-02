@@ -86,7 +86,7 @@ onBeforeUnmount(() => { clearTimeout(timer); window.removeEventListener('keydown
 </script>
 
 <template>
-  <GameShell :level="stage" game="orbit" title="星图记忆" :state="state" :score="score" :extra="state === 'ready' ? '' : '共 ' + settings.stages + ' 关'" @restart="start">
+  <GameShell :win="hearts>0" :level="stage" game="orbit" title="星图记忆" :state="state" :score="score" :extra="state === 'ready' ? '' : '共 ' + settings.stages + ' 关'" @restart="start">
     <template #setup>
       <img width="72" src="/art/icons/orbit.webp" alt="">
       <h2>记住星星亮起的顺序</h2>

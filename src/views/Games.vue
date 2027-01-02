@@ -18,7 +18,10 @@ function enter() {
 }
 const skill = ref('全部')
 const filters = ['全部', ...new Set(games.map(g => g.skill))]
-const visible = computed(() => games.filter(g => skill.value === '全部' || g.skill === skill.value || (skill.value==='同学 PK' && g.id==='race')))
+const articleGames = ['quest','arcade','tug','blitz','race']
+const visible = computed(() => skill.value==='文章'
+  ? articleGames.map(id=>games.find(g=>g.id===id))
+  : games.filter(g=>skill.value==='全部' || g.skill===skill.value || (skill.value==='同学 PK' && g.id==='race')))
 const best = ref({})
 onMounted(async () => {
   if (!user.isLogin) return
@@ -31,7 +34,7 @@ onMounted(async () => {
 <template>
   <div class="games">
     <PageHeading title="打字游戏" art="games">
-      {{ games.length }} 款游戏，练习键位、拼写和打字速度。
+      {{ games.length }} 款游戏，练习键位、拼写和文章输入。
       <template #action><n-button secondary type="primary" @click="$router.push('/leaderboard?board=game')">游戏排行 ↗</n-button></template>
     </PageHeading>
     <div class="filters">
@@ -46,11 +49,12 @@ onMounted(async () => {
       </div>
     </form>
     <div class="catalog">
-      <router-link v-for="g in visible" :key="g.id" :to="'/games/' + g.id" :style="{ '--ink': g.color }">
+      <router-link v-for="g in visible" :key="g.id" :to="{path:'/games/'+g.id,query:skill==='文章' && g.id!=='race' ? {mode:'article'} : {}}" :style="{ '--ink': g.color }">
         <n-card class="game-card" content-style="padding:0; display:flex; flex-direction:column" hoverable>
           <div class="art"><img :src="g.cover || `/art/${g.id}.webp`" alt="" />
             <span class="badge">{{ g.skill }}</span>
-            <strong v-if="g.fresh">新游戏</strong>
+            <strong v-if="skill==='文章'">{{g.id==='quest'?'全文闯关':g.id==='race'?'全文竞速':'逐句对战'}}</strong>
+            <strong v-else-if="g.fresh">{{g.id==='flags'?'多局对战':'支持文章'}}</strong>
           </div>
           <div class="copy">
             <h3>{{ g.name }}</h3>

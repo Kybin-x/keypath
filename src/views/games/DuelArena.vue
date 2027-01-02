@@ -7,7 +7,8 @@ import ArenaHero from './ArenaHero.vue'
 import DuelScene from './DuelScene.vue'
 import FocusButton from './FocusButton.vue'
 import {fighters,scenes,sceneIndex,heroIndex} from '../../lib/arcade'
-import { capacity, createDuel, duelCodes, isTeam, teamName } from '../../lib/duel'
+import { articles } from '../../data/gameArticles'
+import { duelSeconds, capacity, createDuel, duelCodes, isTeam, teamName } from '../../lib/duel'
 import { useDuelRoom } from '../../lib/duelRoom'
 import { getMuted, setMuted } from '../../lib/sound'
 import DuelPlay from './DuelPlay.vue'
@@ -32,16 +33,23 @@ const opponent = computed(()=>{
   return fight || hero.value===rival ? (hero.value+1)%fighters.length : rival
 })
 const preview = computed(()=>[room.value?.players[0].hero ?? hero.value,room.value?.players[1]?.hero ?? opponent.value])
+const rounds = ref(3)
+const article = ref(game!=='flags' && useRoute().query.mode==='article' ? articles[0].id : '')
+const options = computed(()=>({rounds:rounds.value,article:article.value,scene:scene.value}))
+const config = computed(()=>room.value?.settings || {...props.settings,...options.value})
+const passage = computed(()=>articles.find(a=>a.id===config.value.article))
 const rules = computed(()=>{
-  const {goal,seconds} = room.value?.settings || props.settings
-  if (fight) return seconds+' 秒'+(solo.value ? '内打通三关，每关恢复体力，电脑逐关加快。' : '内击败对手，时间到时剩余体力多的一方获胜。')
-  if (game==='flags') return '每局 '+seconds+' 秒，满格或到时比旗数。先赢两局获胜，三局后胜局相同则平局。'
-  const target = {tug:'任一队领先 '+goal+' 词',blitz:'先集齐 '+goal+' 颗星'}[game]
-  return target+'即胜，'+seconds+' 秒后按'+({tug:'两队答对的总词数',blitz:'个人星数'})[game]+'决胜。'
+  const {goal,rounds:n} = config.value
+  const seconds = duelSeconds(config.value,!!solo.value && fight)
+  if (fight && solo.value) return seconds+' 秒内打通 '+n+' 关，每关恢复体力，电脑逐关加快。'
+  const format = n===1 ? '快速单局' : n===3 ? '三局两胜' : '五局三胜'
+  const rule = {arcade:'击败对手或到时体力领先赢一局',flags:'三旗连线、满格或到时旗多者赢一局',
+    tug:'领先 '+goal+(passage.value?' 句':' 词')+' 或到时领先赢一局',blitz:'集齐 '+goal+' 颗星或到时领先赢一局'}[game]
+  return format+' · 每局 '+seconds+' 秒。'+rule+'。'+(n>1?'打满比胜场，并列算平局。':'')
 })
 function practice() {
   solo.value = createDuel(game,[{key,hero:hero.value,name:name.value.trim() || '我'},{key:'bot',hero:opponent.value,name:'小键 · 电脑'}],
-    lang.value,{...props.settings,scene:scene.value},net.now()+3000,String(Date.now()))
+    lang.value,config.value,net.now()+3000,String(Date.now()))
 }
 function exit() {
   solo.value = null
@@ -77,8 +85,13 @@ async function copy(link) {
         <DuelScene :game="game" :scene="room?.settings.scene ?? scene" :heroes="preview"/>
         <div class="detail">
           <h2>{{ {arcade:'打对出招，蓄力绝杀',tug:'齐心协力，拉过终点',blitz:'同题竞速，抢先摘星',flags:'选词占格，三旗连线'}[game] }}</h2>
-          <p v-if="fight">每打对一个词普攻 10 点，第 4 击自动放大招。单人 {{settings.seconds}} 秒内连闯三关，过关恢复体力并升级装备。</p>
-          <p v-else>{{ info.desc }}{{ game==='blitz' ? '每 4 题出现一颗双倍星。' : '按进房顺序交替加入蓝橙两队。' }}</p>
+          <p v-if="fight">每打对一题出招一次，第 4 击自动放大招。单人 {{ duelSeconds(config,true) }} 秒内连闯 {{config.rounds}} 关，过关恢复体力。</p>
+          <p v-else>{{ info.desc }}{{ isTeam(game) ? '按进房顺序交替加入蓝橙两队。' : '' }}</p>
+          <p v-if="passage" class="excerpt">
+            <b>《{{ passage.title }}》 · 逐句挑战</b><br>
+            {{ passage.paragraphs[0][room?.lang || lang] }}
+            <small v-if="(room?.lang || lang)==='en'">{{passage.paragraphs[0].zh}}</small>
+          </p>
           <template v-if="!room">
             <strong>开局场景 <small>· {{ scenes[scene].name }}</small></strong>
             <div class="maps">
@@ -106,15 +119,29 @@ async function copy(link) {
           <input v-model="invite" aria-label="房间码" maxlength="6" :placeholder="'房间码 · '+duelCodes[game]+' 加 5 位数字'" autocomplete="off" :disabled="busy"/>
           <n-button type="primary" attr-type="submit" :disabled="busy || !invite.trim()">加入房间</n-button>
         </form>
-        <small>每人自选角色，加入房间后跟随房主的语言和场景。</small>
+        <small>每人自选角色，加入后跟随房主的赛制、内容和场景。</small>
         <hr/>
         <div class="row">开局语言
           <n-radio-group v-model:value="lang" :disabled="busy">
             <n-radio-button value="zh">中文</n-radio-button><n-radio-button value="en">英文</n-radio-button>
           </n-radio-group>
         </div>
+        <div class="row" v-if="game!=='flags'">练习内容
+          <select v-model="article" :disabled="busy" aria-label="练习内容">
+            <option value="">随机词语</option>
+            <option v-for="a in articles" :key="a.id" :value="a.id">文章 · {{a.title}}</option>
+          </select>
+        </div>
+        <div class="row">{{fight?'局数 / 关数':'对战局数'}}
+          <n-radio-group v-model:value="rounds" :disabled="busy" size="small">
+            <n-radio-button v-if="!fight && game!=='flags'" :value="1">单局</n-radio-button>
+            <n-radio-button :value="3">三局两胜</n-radio-button>
+            <n-radio-button :value="5">五局三胜</n-radio-button>
+          </n-radio-group>
+        </div>
+        <small v-if="fight">单人 {{rounds}} 关 · 双人每局 {{duelSeconds(config)}} 秒</small>
         <div class="actions">
-          <n-button type="primary" :disabled="busy" @click="net.connect(true,'',name,lang,hero,scene)">创建房间</n-button>
+          <n-button type="primary" :disabled="busy" @click="net.connect(true,'',name,lang,hero,scene,options)">创建房间</n-button>
           <n-button :disabled="busy" @click="practice">{{fight?'单人闯关':'电脑陪练'}}</n-button>
         </div>
         <small v-if="busy">正在连接房间…</small>
@@ -172,6 +199,9 @@ button[aria-pressed]:hover {border-color:var(--kp-primary)}
 
 .detail,.panel {padding:clamp(15px,2.4cqw,26px)}
 .panel {display:flex;flex-direction:column;justify-content:space-between;gap:11px;min-width:0}
+.excerpt {padding:12px;border-radius:12px;background:var(--kp-subtle);font-size:14px}
+.excerpt small {display:block}
+select {font:inherit;color:inherit;background:var(--kp-subtle);padding:6px 10px;border-radius:10px;border:1px solid var(--kp-line)}
 hr {margin:3px 0;border:0;border-top:1px solid var(--kp-line)}
 label {font-weight:600}
 input {box-sizing:border-box;min-width:0;width:100%;border:1px solid var(--kp-line);background:var(--kp-subtle);border-radius:10px;font:inherit;color:inherit;padding:9px 12px;outline-color:var(--kp-primary)}

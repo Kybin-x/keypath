@@ -214,7 +214,7 @@ function restart() {
 </script>
 
 <template>
-  <GameShell :level="1+Math.min(2,Math.floor((players[myKey]?.progress || 0)*3))" game="race" title="赛跑竞速 TypeRace" :score="score" :state="state === 'lobby' || state === 'countdown' || state === 'racing' ? 'playing' : state" @restart="restart">
+  <GameShell :win="myRank===1" :outcome="myRank===1?'冲线夺冠！':'完成比赛'" :level="1+Math.min(2,Math.floor((players[myKey]?.progress || 0)*3))" game="race" title="赛跑竞速 TypeRace" :score="score" :state="state === 'lobby' || state === 'countdown' || state === 'racing' ? 'playing' : state" @restart="restart">
     <template #setup>
       <n-space vertical align="center" :size="18">
         <!-- 文稿选择 -->

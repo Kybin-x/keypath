@@ -1,4 +1,5 @@
-import { heroIndex, initArcade, strike, timeOut } from './arcade'
+import { articles } from '../data/gameArticles'
+import { prepareFighters, heroIndex, initArcade, strike, timeOut } from './arcade'
 import { duelWords, meanings } from '../data/duelWords'
 
 // 房间以内置题库的索引同步题序，不传班级私有词库、文稿或输入过程。
@@ -18,22 +19,32 @@ export function startIssue(game, count) {
   return ''
 }
 
+export function duelSeconds(settings,campaign=false) {
+  const scale = settings.article ? 3 : 1
+  return Math.round(settings.seconds*scale*(campaign && settings.rounds===5 ? 5/3 : 1))
+}
+
 export function createDuel(game, players, lang, settings, start, id) {
-  const deck = duelWords[lang].map((_,i) => i)
+  const article = game==='flags' ? null : articles.find(a=>a.id===settings.article)
+  const deck = article ? [] : duelWords[lang].map((_,i) => i)
   for (let i=deck.length-1;i>0;i--) {
     const j = Math.floor(Math.random()*(i+1))
     ;[deck[i],deck[j]] = [deck[j],deck[i]]
   }
   const match = {
-    scene:settings.scene, id, game, lang, start, end:start+settings.seconds*1000, goal:settings.goal,
+    article:article?.id, scene:settings.scene, id, game, lang, start, goal:settings.goal,
     players:players.map(({key,name,hero},i) => ({key,name,hero:heroIndex(hero),team:isTeam(game) ? i%2 : i,hits:0,points:0,chars:0})),
     deck, cells:Array(9).fill(null), turn:0, last:null, result:null,
   }
   if (game==='arcade') initArcade(match)
-  if (game==='flags') Object.assign(match,{
-    level:1, boardStart:start, boardMs:settings.seconds*1000,
-    wins:[0,0], history:[], owners:Array(9).fill(null),
-  })
+  match.rounds = settings.rounds===5 ? 5 : (match.campaign || game==='flags' || settings.rounds===3) ? 3 : 1
+  const boardMs = duelSeconds({...settings,article:match.article},match.campaign)*1000
+  match.end=start+boardMs
+  if (!match.campaign && match.rounds>1) {
+    Object.assign(match,{level:1,boardStart:start,boardMs,history:[],
+      wins:Array(isTeam(game)?2:players.length).fill(0)})
+    if (game==='flags') match.owners=Array(9).fill(null)
+  }
   return match
 }
 export function targets(match, key) {
@@ -42,14 +53,19 @@ export function targets(match, key) {
   const {deck,game,lang,turn,cells} = match
   const indexes = game==='flags' ? cells.flatMap((owner,i)=>owner===null ? [i] : []) : [game==='blitz' ? turn : player.hits]
   return indexes.map(index => {
+    if (match.article) {
+      const segments = articles.find(a=>a.id===match.article).segments
+      const part = segments[index%segments.length]
+      return {index,level:match.level,word:part[lang].toLowerCase(),meaning:lang==='en'?part.zh:''}
+    }
     const offset = game==='flags' ? (match.level-1)*9 : 0
     const word = duelWords[lang][deck[(offset+index)%deck.length]]
     return {index,word,level:match.level,meaning:lang==='en' ? meanings[word] : ''}
   })
 }
-export function standings(match) {
+export function standings(match, boardOnly=false) {
   const points = Array(isTeam(match.game) ? 2 : match.players.length).fill(0)
-  for (const p of match.players) points[p.team]+=p.points
+  for (const p of match.players) points[p.team]+=p.points-(boardOnly ? p.baseline || 0 : 0)
   return points
 }
 // 只在整场结束时写 result。个人累计分跨局保留，单局胜负仅看当前棋盘。
@@ -60,54 +76,79 @@ function decideFlags(m, now) {
   const counts = [0,1].map(side=>m.cells.filter(c=>c===side).length)
   const winner = line ? m.cells[line[0]] : counts[0]===counts[1] ? null : Number(counts[1]>counts[0])
   const reason = line ? '三旗连线' : full ? '九格已满' : '时间到'
+  finishBoard(m,winner,counts,reason,now,line)
+}
+
+function leader(scores) {
+  const high = Math.max(...scores)
+  return scores.indexOf(high)===scores.lastIndexOf(high) ? scores.indexOf(high) : null
+}
+
+function finishBoard(m,winner,counts,reason,now,line) {
+  const at = Math.min(now,m.end)
+  if (!m.history) {
+    m.result = {winner,reason,at}
+    return
+  }
   if (winner!==null) m.wins[winner]++
-  const elapsedMs = Math.min(now,m.end)-m.boardStart
-  m.history.push({winner,counts,reason,line,elapsedMs})
-  const [blue,orange] = m.wins
-  if (blue===2 || orange===2 || m.level===3) {
-    m.result = {winner:blue===orange ? null : Number(orange>blue),line,
-      reason:'总比分 '+blue+' 比 '+orange,at:Math.min(now,m.end)}
+  m.history.push({winner,counts,reason,line,elapsedMs:at-m.boardStart})
+  if (Math.max(...m.wins)>m.rounds/2 || m.level===m.rounds) {
+    m.result = {winner:leader(m.wins),line,at,
+      reason:m.wins.length===2 ? '总比分 '+m.wins.join(' 比 ') : '最高胜场 '+Math.max(...m.wins)+' 局'}
     return
   }
   m.level++
   m.boardStart = now+2600
   m.end = m.boardStart+m.boardMs
-  m.cells = Array(9).fill(null)
-  m.owners = Array(9).fill(null)
+  for (const p of m.players) p.baseline = p.points
+  if (m.game==='flags') {
+    m.cells = Array(9).fill(null)
+    m.owners = Array(9).fill(null)
+  }
+  if (m.game==='arcade') prepareFighters(m)
+  m.turnStart = m.turn
   m.last = null
+}
+
+export const boardTurn = m=>m.turn-(m.turnStart || 0)
+
+function settleArcade(m,outcome) {
+  if (!outcome) return
+  finishBoard(m,outcome.winner,m.players.map(p=>p.hp),outcome.reason,outcome.at)
 }
 
 export function decide(match, now) {
   if (match.result) return
   if (match.game==='arcade') {
-    if (now>=match.end) timeOut(match)
+    if (now>=match.end) {
+      settleArcade(match,timeOut(match))
+    }
     return
   }
   if (match.game==='flags') return decideFlags(match,now)
-  const totals = standings(match)
+  const totals = standings(match,true)
   const high = Math.max(...totals)
-  const leaders = totals.flatMap((n,i) => n===high ? [i] : [])
   let reason = ''
   if (match.game==='tug' && Math.abs(totals[0]-totals[1])>=match.goal) reason='拉过终点'
   if (match.game==='blitz' && high>=match.goal) reason='集齐星星'
   if (!reason && now<match.end) return
-  match.result = {winner:leaders.length===1 ? leaders[0] : null,reason:reason || '时间到',at:Math.min(now,match.end)}
+  finishBoard(match,leader(totals),totals,reason || '时间到',now)
 }
 
 // 只有房主结算。抢星按题号、夺旗按格子、拔河按个人进度判重。
 export function acceptMove(match, move, now) {
   if (!match || match.result || move?.id!==match.id || now<match.start || now>=match.end) return false
-  if (match.game==='flags' && (now<match.boardStart || move.level!==match.level)) return false
+  if (match.history && (now<match.boardStart || move.level!==match.level)) return false
   const player = match.players.find(p=>p.key===move.key)
   if (!player || player.hits!==move.hits) return false
   const target = targets(match,move.key).find(t=>t.index===move.index && t.word===move.word)
   if (!target) return false
-  const value = match.game==='blitz' ? starValue(match.turn) : 1
+  const value = match.game==='blitz' ? starValue(boardTurn(match)) : 1
   player.hits++
   player.chars+=target.word.length
   match.turn++
   if (match.game==='arcade') {
-    strike(match,player,now)
+    settleArcade(match,strike(match,player,now))
     return true
   }
   player.points+=value

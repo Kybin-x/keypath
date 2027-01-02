@@ -2,13 +2,16 @@
 // 游戏通用外壳：标题栏、分数、静音、开始/结束遮罩
 import FocusButton from './FocusButton.vue'
 import ArenaHero from './ArenaHero.vue'
-import {fighters,classicWorld} from '../../lib/arcade'
+import ResultStage from './ResultStage.vue'
+import {fighters,classicWorld,scenes} from '../../lib/arcade'
 import { computed, ref } from 'vue'
 import { NCard, NButton, NSpace } from 'naive-ui'
 import { useRouter } from 'vue-router'
 import { getMuted, setMuted } from '../../lib/sound'
 
 const props = defineProps({
+  win: Boolean,
+  outcome: String,
   level: {type:Number,default:1},
   title: String,
   game: String,
@@ -16,7 +19,7 @@ const props = defineProps({
   state: { type: String, default: 'ready' }, // ready | playing | over
   extra: { type: String, default: '' },
 })
-defineEmits(['restart'])
+defineEmits(['restart','setup'])
 const router = useRouter()
 const world = computed(()=>classicWorld(props.game,props.level))
 const companion = computed(()=>(props.level-1)%fighters.length)
@@ -36,7 +39,7 @@ function toggleMute() {
         <div>
           <strong>{{ title.split(' ')[0] }} · {{ world.name }}</strong>
           <div role="status">{{ fighters[companion].name }} · 第 {{ level }} 关
-            <b v-if="level>1" :key="level" class="level-up">升级！</b>
+            <b v-if="level>1 && state!=='over'" :key="level" class="level-up">升级！</b>
           </div>
         </div>
       </div>
@@ -57,20 +60,20 @@ function toggleMute() {
     </n-card>
 
     <template v-else>
-      <div class="runtime" :style="{'--hue':(world.hue||0)+'deg','--scenery':'url(/art/'+world.art+'.webp)'}">
+      <div v-show="state!=='over'" class="runtime" :style="{'--hue':(world.hue||0)+'deg','--scenery':'url(/art/'+world.art+'.webp)'}">
         <slot />
-        <div v-if="state === 'over'" class="overlay">
-          <div class="over-card">
-            <img width="84" :src="`/art/icons/${game}.webp`" alt="">
-            <div class="over-title">游戏结束</div>
-            <div class="over-score">{{ score }} 分</div>
-            <slot name="over" />
-            <n-space justify="center" style="margin-top: 14px">
-              <n-button type="primary" @click="$emit('restart')">再来一局</n-button>
-              <n-button @click="router.push('/games')">返回游戏中心</n-button>
-            </n-space>
-          </div>
-        </div>
+      </div>
+      <div v-if="state==='over'" class="over-card">
+        <ResultStage :hero="companion" :scene="scenes.findIndex(s=>s.art===world.art)" :win="win"
+          :title="outcome || (win?'闯关胜利！':'挑战结束')" :score="score">
+          {{title.split(' ')[0]}} · 第 {{level}} 关 · {{world.name}}
+        </ResultStage>
+        <div class="details"><slot name="over"/></div>
+        <n-space justify="center">
+          <n-button type="primary" @click="$emit('restart')">再来一局</n-button>
+          <n-button v-if="game==='quest'||game==='reef'" @click="$emit('setup')">重新选择</n-button>
+          <n-button @click="router.push('/games')">返回游戏中心</n-button>
+        </n-space>
       </div>
     </template>
   </div>
@@ -123,14 +126,10 @@ function toggleMute() {
 .setup :deep(p) { opacity: .78; line-height: 1.9; }
 .setup :deep(.n-radio-group) { justify-content: center; }
 .setup :deep(.n-select) { max-width: min(100%, calc(100vw - 124px)); }
-.shell .overlay { padding: 10px; overflow: auto; }
-.shell .over-card { margin: auto; max-width: 100%; padding: clamp(14px, 3vw, 36px); }
+.shell .over-card {box-sizing:border-box;margin:12px auto;max-width:640px;padding:clamp(12px,2vw,20px);background:var(--kp-surface);border:1px solid var(--kp-line);border-radius:24px;text-align:center}
+.details {margin:18px auto;overflow-wrap:anywhere}
+.details :deep(p) {margin:5px auto}
 
 .score { font-size: 18px; font-weight: 800; color: var(--kp-primary); }
 .extra { opacity: .75; font-weight: 600; }
-.overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-  background: rgba(0,0,0,.55); border-radius: 12px; z-index: 5; }
-.over-card { background: var(--kp-surface); color: var(--kp-text); border-radius: 16px; padding: 28px 44px; text-align: center; }
-.over-title { font-size: 20px; font-weight: 700; }
-.over-score { font-size: 42px; font-weight: 800; color: var(--kp-primary); margin: 8px 0; }
 </style>

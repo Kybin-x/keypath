@@ -1,7 +1,9 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { NButton } from 'naive-ui'
-import { acceptMove, botTarget, decide, flagOpportunities, isTeam, standings, starValue, targets, teamName } from '../../lib/duel'
+import ResultStage from './ResultStage.vue'
+import { articles } from '../../data/gameArticles'
+import { boardTurn, acceptMove, botTarget, decide, flagOpportunities, isTeam, standings, starValue, targets, teamName } from '../../lib/duel'
 import { useGameRound } from '../../lib/gameRound'
 import { playFx } from '../../lib/sound'
 import { confetti } from '../../lib/confetti'
@@ -20,6 +22,7 @@ const fight = game==='arcade'
 const level = computed(()=>props.round.level || 1)
 // 保留上一关击败动画，答下一题时立即结束。输入框和计时一直运行。
 const departing = ref(false)
+const finishing = ref(true)
 let sceneTimer
 const displayLevel = computed(()=>level.value-Number(departing.value))
 const place = computed(()=>sceneIndex(game,displayLevel.value,props.round.scene))
@@ -33,16 +36,31 @@ const heroes = computed(()=>{
 })
 const effect = computed(()=>last.value && {...props.round.last,
   side:game==='blitz' ? Number(last.value!==player.value) : last.value.team})
-const delay = ()=> botInterval*1000*(fight ? botDelay(level.value) : 1)
+const article = articles.find(a=>a.id===props.round.article)
+const turn = computed(()=>boardTurn(props.round))
+const sideName = side=>isTeam(game) ? teamName(side) : props.round.players[side].name
+const delay = ()=>{
+  const size = article ? botTarget(props.round)?.word.length || 1 : 0
+  const factor = Math.max(1,size/(lang==='en'?7:3))
+  return botInterval*1000*factor*(fight ? botDelay(level.value) : 1)
+}
 const { score, status, begin, finish } = useGameRound(game)
 const player = computed(()=>props.round.players.find(p=>p.key===net.key))
 const activeFlags = computed(()=>[0,1].map(side=>props.round.cells.filter(c=>c===side).length))
 const words = computed(()=>targets(props.round,net.key))
+const cursor = computed(()=>article && words.value.length ? words.value[0].index%article.segments.length : 0)
+const passage = computed(()=>article?.segments[cursor.value])
 const tiles = computed(()=>Object.fromEntries(words.value.map(t=>[t.index,t])))
 const hints = computed(()=>flagOpportunities(props.round.cells,player.value.team))
-const totals = computed(()=>standings(props.round))
+const totals = computed(()=>standings(props.round,true))
 const pull = computed(()=>game==='tug' ? (totals.value[1]-totals.value[0])/props.round.goal : 0)
-const ranking = computed(()=>[...props.round.players].sort((a,b)=>b.points-a.points))
+const route = computed(()=>Array.from({length:props.round.rounds},(_,i)=>({
+  scene:scenes[sceneIndex(game,i+1,props.round.scene)],
+  rival:(player.value.hero+i+1)%fighters.length,
+  passed:i+1<level.value || won.value,
+})))
+const ranking = computed(()=>[...props.round.players].sort((a,b)=>
+  (props.round.wins ? props.round.wins[b.team]-props.round.wins[a.team] : 0) || b.points-a.points))
 const result = computed(()=>props.round.result)
 const victor = computed(()=>{
   const side = result.value?.winner
@@ -52,6 +70,8 @@ const victor = computed(()=>{
 const won = computed(()=>result.value?.winner===player.value.team)
 const last = computed(()=>props.round.players.find(p=>p.key===props.round.last?.key))
 const history = computed(()=>props.round.history || [])
+const elapsed = computed(()=>history.value.length ? history.value.reduce((ms,board)=>ms+board.elapsedMs,0) : result.value?.at-start)
+const duration = computed(()=>Math.max(1,Math.round(elapsed.value/1000)))
 const previous = computed(()=>history.value.at(-1))
 const owners = computed(()=>props.round.owners?.map(key=>props.round.players.find(p=>p.key===key)))
 const now = ref(net.now())
@@ -97,7 +117,9 @@ function type(e) {
     stale = false
     return
   }
-  const value = el.value.trim().toLowerCase()
+  let value = el.value.trimStart().toLowerCase()
+  if (!article) value=value.trimEnd()
+  if (article && lang==='en') el.value=value
   const target = words.value.find(t=>t.word===value)
   if (!target) {
     if (words.value.some(t=>t.word.startsWith(value))) prefix.value = value
@@ -132,7 +154,7 @@ watch(playing,async active=>{
   }
 },{immediate:true})
 watch(level,()=>{
-  if (flags) {
+  if (props.round.history) {
     clearEntry()
     hint.value = ''
     botAt = boardStart.value+delay()
@@ -153,7 +175,7 @@ watch(()=>props.round.turn,()=>{
     clearTimeout(sceneTimer)
     departing.value = false
   }
-  if (game==='blitz') botAt = net.now()+botInterval*1000
+  if (game==='blitz') botAt = Math.max(boardStart.value,net.now())+delay()
   if (last.value?.key===net.key) {
     playFx(effect.value?.ko ? 'knockout' : effect.value?.special ? 'power' : fight ? 'punch' : 'pop')
     clearEntry()
@@ -171,11 +193,13 @@ watch(()=>player.value.hits,clearEntry)
 watch(()=>!!result.value,done=>{
   if (!done) return
   clearInterval(timer)
+  clearTimeout(sceneTimer)
+  departing.value=false
+  sceneTimer=setTimeout(()=>{ finishing.value=false },750)
   const p = player.value
   // 换场倒计时禁用输入，只统计各局实际可答题的时长。
-  const elapsed = flags ? history.value.reduce((ms,board)=>ms+board.elapsedMs,0) : result.value.at-start
-  const durationSec = Math.max(1,Math.round(elapsed/1000))
-  const cpm = Math.round(p.chars*60/durationSec)
+  const durationSec = duration.value
+  const cpm = Math.min(600, Math.round(p.chars*60/durationSec))
   score.value = p.points*10
   finish(lang,{durationSec,cpm,wpm:lang==='en' ? Math.round(cpm/5) : 0,errors:mistakes,
     accuracy:p.hits ? Math.round(100*p.hits/(p.hits+mistakes)) : 0})
@@ -195,6 +219,7 @@ onBeforeUnmount(()=>{
 <template>
   <div class="layout">
     <section class="field">
+      <template v-if="!result || (fight && round.last?.ko && finishing)">
       <div v-if="fight" class="health">
         <div v-for="(p,i) in round.players" :key="p.key" class="fighter" :class="{right:i}">
           <span>{{ fighters[heroes[i]].name }}{{p===player?' · 我':''}} <b>{{departing && i ? 0 : p.hp}} {{p.shield?'＋盾'+p.shield:''}}</b></span>
@@ -205,14 +230,16 @@ onBeforeUnmount(()=>{
       </div>
       <div v-else class="bar">
         <b v-if="isTeam(game)" class="blue">蓝队 {{ flags ? round.wins[0]+' 胜' : totals[0] }}</b>
-        <b v-else class="purple">{{ starValue(round.turn)===2 && !result ? '双倍星 ★ ×2' : '闪电抢星' }}</b>
+        <b v-else class="purple">{{ starValue(turn)===2 && !result ? '双倍星 ★ ×2' : '闪电抢星' }}</b>
         <strong :class="{urgent:seconds<=10}">{{ seconds }} s</strong>
         <b v-if="isTeam(game)" class="orange">{{ flags ? round.wins[1]+' 胜' : totals[1] }} 橙队</b>
         <b v-else class="purple">目标 {{ round.goal }} ★</b>
       </div>
-      <div v-if="flags" class="series">
-        <span>第 {{ level }} / 3 局 · {{ scenes[place].name }}</span>
-        <span>本局 {{activeFlags[0]}} ∶ {{activeFlags[1]}} 旗 · 三局两胜</span>
+      <div v-if="round.history" class="series">
+        <span>第 {{ level }} / {{round.rounds}} 局 · {{ scenes[place].name }}</span>
+        <span v-if="flags">本局 {{activeFlags[0]}} ∶ {{activeFlags[1]}} 旗 · {{round.rounds===5?'五局三胜':'三局两胜'}}</span>
+        <span v-else-if="game==='blitz'">我的胜场 {{round.wins[player.team]}} · 本局 {{totals[player.team]}} ★</span>
+        <span v-else>胜场 {{round.wins.join(' ∶ ')}}</span>
       </div>
       <div class="stage" @click="input?.focus()">
         <div v-if="game==='flags'" class="board">
@@ -240,29 +267,37 @@ onBeforeUnmount(()=>{
           </div>
         </div>
         <DuelScene v-else :game="game" :pull="pull" :pulse="round.turn" :last="effect?.ko && !result && !departing ? null : effect" :winner="departing ? 0 : game==='blitz'?null:result?.winner"
-          :heroes="heroes" :scene="round.scene" :level="displayLevel" :double="starValue(round.turn)===2"/>
+          :heroes="heroes" :scene="round.scene" :level="displayLevel" :double="starValue(turn)===2"/>
         <template v-if="fight && !countdown && !result">
-          <div class="bonus">{{ round.campaign?'第 '+displayLevel+' / 3 关 · ':'' }}{{ scenes[place].name }}</div>
-          <div v-if="displayLevel>1" :key="displayLevel" class="promote" role="status">{{ level===2?'升级 · 星冠觉醒':'最终关 · 金翼觉醒' }}</div>
+          <div class="bonus">{{ round.campaign?'第 '+displayLevel+' / '+round.rounds+' 关 · ':'' }}{{ scenes[place].name }}</div>
+          <div v-if="round.campaign && displayLevel>1" :key="displayLevel" class="promote" role="status">{{ displayLevel===round.rounds?'最终关 · 全力出击':displayLevel===2?'升级 · 星冠觉醒':displayLevel===3?'升级 · 金翼觉醒':'进阶 · 强敌来袭' }}</div>
         </template>
-        <div v-if="game==='blitz' && !countdown && !result" :class="['bonus',{gold:starValue(round.turn)===2}]">
-          第 {{ round.turn+1 }} 题 · ★ ×{{ starValue(round.turn) }}
+        <div v-if="game==='blitz' && !countdown && !result" :class="['bonus',{gold:starValue(turn)===2}]">
+          第 {{ turn+1 }} 题 · ★ ×{{ starValue(turn) }}
         </div>
         <div v-if="game==='tug' && !countdown && !result" class="bonus">
-          {{ pull ? (pull>0 ? '橙队' : '蓝队')+'领先 '+Math.abs(totals[0]-totals[1])+' 词' : '势均力敌' }}
+          {{ pull ? (pull>0 ? '橙队' : '蓝队')+'领先 '+Math.abs(totals[0]-totals[1])+(article?' 句':' 词') : '势均力敌' }}
         </div>
         <div v-if="fight && result" :class="['finish', {loss:!won}]">
           <strong>{{result.winner===null?'平局':won ? (round.campaign?'通关':'胜利'):'惜败'}}</strong>
           <span>{{player.hits}} 次命中</span>
         </div>
         <div v-if="countdown" class="count">
-          <span v-if="flags && previous" role="status">上局{{ previous.winner===null ? '平局' : teamName(previous.winner)+'获胜' }} · {{previous.reason}}<br>第 {{level}} 局即将开始</span>
+          <span v-if="previous" role="status">上局{{ previous.winner===null ? '平局' : sideName(previous.winner)+'获胜' }} · {{previous.reason}}<br>第 {{level}} 局即将开始</span>
           {{ countdown }}
         </div>
       </div>
-      <div v-if="result" :class="['summary',result.winner==null?'draw':won?'win':'lose']">
-        <h2>{{ result.winner===null ? '平局' : won ? '胜利！' : '惜败，再接再厉' }}</h2>
-        <div>{{ result.reason }}{{ victor ? '，'+victor+'获胜' : '' }} · 个人得分 {{ score }} 分</div>
+      </template>
+      <div v-else class="summary">
+        <ResultStage :hero="player.hero" :scene="place" :score="score" :win="won"
+          :title="result.winner===null ? '势均力敌 · 平局' : won ? (round.campaign?'闯关胜利！':'对战胜利！') : '惜败，再接再厉'">
+          {{ result.reason }}{{ victor ? ' · '+victor+'获胜' : '' }}
+        </ResultStage>
+        <div class="recap">
+          <span><strong>{{player.hits}}</strong>{{ article?'答对句数':'答对题数' }}</span>
+          <span><strong>{{player.chars}}</strong>正确字符</span>
+          <span><strong>{{duration}} 秒</strong>有效用时</span>
+        </div>
         <small>{{ status }}</small>
         <div class="buttons">
           <n-button v-if="net.host.value || botInterval" type="primary" @click="$emit('again')">再来一局</n-button>
@@ -270,16 +305,21 @@ onBeforeUnmount(()=>{
           <n-button @click="$emit('exit')">返回</n-button>
         </div>
       </div>
-      <template v-else>
-        <div v-if="game!=='flags'" class="prompt">
+      <template v-if="!result">
+        <div v-if="article && playing && words.length" class="reading">
+          <small>《{{article.title}}》 · {{passage.name}} · 第 {{cursor+1}} / {{article.segments.length}} 句</small>
+          <strong :data-word="words[0].word"><em>{{passage[lang].slice(0,prefix.length)}}</em>{{passage[lang].slice(prefix.length)}}</strong>
+          <span v-if="lang==='en'">{{passage.zh}}</span>
+        </div>
+        <div v-else-if="game!=='flags'" class="prompt">
           <template v-if="playing && words.length">
             <strong :data-word="words[0].word"><em>{{ prefix }}</em>{{ words[0].word.slice(prefix.length) }}</strong>
             <span>{{ words[0].meaning }}</span>
           </template>
           <span v-else>{{ countdown ? '准备好了吗？' : '正在结算…' }}</span>
         </div>
-        <input ref="input" aria-label="对战输入" :disabled="!playing" :maxlength="16"
-          :placeholder="game==='flags' ? '输入任意未占格中的词' : '在这里打字，打对自动提交'"
+        <input ref="input" aria-label="对战输入" :disabled="!playing" :maxlength="article ? 80 : 16"
+          :placeholder="article ? (lang==='en'?'保留空格，忽略大小写，不打句号':'输入上方整句，不打句号') : game==='flags' ? '输入任意未占格中的词' : '在这里打字，打对自动提交'"
           autocomplete="off" autocapitalize="off" spellcheck="false"
           @input="type" @compositionstart="composing=true" @compositionend="endComposition"
           @paste.prevent @dragover.prevent @drop.prevent/>
@@ -287,7 +327,7 @@ onBeforeUnmount(()=>{
           <span v-if="hint">{{ hint }}</span>
           <template v-else-if="pending">等待判定…</template>
           <template v-else-if="fight && player.bonus">已蓄雷 · 下一击额外造成 {{player.bonus}} 点伤害</template>
-          <template v-else-if="fight && player.charge===3">下一词释放大招 · {{ fighters[player.hero].skill }}</template>
+          <template v-else-if="fight && player.charge===3">下一题释放大招 · {{ fighters[player.hero].skill }}</template>
           <template v-else-if="flags && !last">输入任意一格的词，横、竖或斜向连成三格</template>
           <template v-else-if="fight && last">{{last.name}} · {{round.last.title}} · 造成 {{round.last.damage}} 点伤害</template>
           <template v-else-if="last">{{ last.name }} {{ {flags:'插旗',tug:'拉绳',blitz:'摘星'}[game] }} +{{ round.last.value }}</template>
@@ -296,37 +336,57 @@ onBeforeUnmount(()=>{
       </template>
     </section>
     <section class="side">
-      <h3>{{round.campaign ? '擂台闯关' : botInterval ? '电脑陪练' : '房间 '+net.code.value }}</h3>
-      <p>{{ scenes[place].name }} · {{ rules }}</p>
-      <div v-if="flags" class="rounds">
+      <h3 v-if="result">{{round.campaign?'闯关回顾':'本场战报'}}</h3>
+      <h3 v-else>{{round.campaign ? '擂台闯关' : botInterval ? '电脑陪练' : '房间 '+net.code.value }}</h3>
+      <p v-if="result">{{article?'《'+article.title+'》':lang==='en'?'英文单词':'中文词语'}} · {{round.campaign ? '通过 '+route.filter(s=>s.passed).length+' / '+round.rounds+' 关' : '共 '+(history.length || 1)+' 局'}}</p>
+      <p v-else>{{ scenes[place].name }} · {{ rules }}</p>
+      <div v-if="result && round.campaign" class="journey">
+        <div v-for="(stop,i) in route" :key="i" :class="{passed:stop.passed}">
+          <img :src="'/art/'+stop.scene.art+'.webp'" alt="">
+          <ArenaHero :hero="stop.rival" still/>
+          <span>第 {{i+1}} 关 · {{stop.scene.name}}<small>{{fighters[stop.rival].name}}</small></span>
+          <strong>{{stop.passed?'已通过':i+1===level?'止步':'未到达'}}</strong>
+        </div>
+      </div>
+      <div v-if="round.history" class="rounds">
         <div v-for="(board,i) in history" :key="i" class="series">
-          <span>第 {{i+1}} 局 · {{ board.reason }}</span>
-          <b :class="board.winner===null?'purple':board.winner?'orange':'blue'">{{board.winner===null?'平局':teamName(board.winner)+'胜'}} {{board.counts.join(' ∶ ')}}</b>
+          <span>第 {{i+1}} 局 · {{ board.reason }}<small v-if="result"> · {{Math.max(1,Math.round(board.elapsedMs/1000))}} 秒</small></span>
+          <b :class="board.winner===null?'purple':board.winner?'orange':'blue'">{{board.winner===null?'平局':sideName(board.winner)+'胜'}} {{board.counts.length===2 ? board.counts.join(' ∶ ') : ''}}</b>
         </div>
       </div>
       <div v-for="p in ranking" :key="p.key" class="rank" :class="{me:p.key===net.key}">
-        <ArenaHero v-if="!fight" class="avatar" :hero="p.hero" :rank="level" still/>
+        <ArenaHero v-if="!fight || result" class="avatar" :hero="p.hero" :rank="level" still/>
         <b v-if="isTeam(game)" :class="p.team ? 'orange':'blue'">{{ teamName(p.team) }}</b>
-        <span>{{ p.name }}{{ p.key===net.key ? '（我）' : '' }}<small v-if="!fight">{{fighters[p.hero].name}}</small></span>
-        <div v-if="game==='blitz'" class="meter"><i :style="{width:Math.min(100,p.points*100/round.goal)+'%'}"></i></div>
+        <span>{{ p.name }}{{ p.key===net.key ? '（我）' : '' }}<small v-if="!fight">{{fighters[p.hero].name}}{{game==='blitz' && round.wins?' · '+round.wins[p.team]+' 胜':''}}</small></span>
+        <div v-if="game==='blitz' && !result" class="meter"><i :style="{width:Math.min(100,totals[p.team]*100/round.goal)+'%'}"></i></div>
         <strong v-if="fight">{{p.points*10}} 分</strong>
-        <strong v-else>{{ p.points }} {{ {tug:'词',blitz:'★',flags:'旗'}[game] }}</strong>
+        <strong v-else>{{ p.points }} {{ {tug:article?'句':'词',blitz:'★',flags:'旗'}[game] }}</strong>
       </div>
+      <div v-if="result && !round.campaign" class="tip">
+        <strong>我的贡献</strong>
+        <p>答对 {{player.hits}} {{article?'句':'题'}} · {{score}} 分</p>
+        {{history.length ? '本场按胜局数判定，个人得分为各局累计。' : result.reason}}
+      </div>
+      <template v-if="!result">
       <template v-if="fight">
         <div class="skill" v-for="p in round.players" :key="p.key">
           <strong>{{p===player?'我方':'对手'}} · {{fighters[heroes[p.team]].skill}}</strong>
           <small>{{fighters[heroes[p.team]].desc}}</small>
         </div>
-        <p>每 4 词放一次大招。普攻 10 分，大招 20 分，绝杀另加 30 分。</p>
+        <p>每 4 题放一次大招。普攻 10 分，大招 20 分，绝杀另加 30 分。</p>
       </template>
-      <p v-else>每{{ {tug:'答对一词',blitz:'获得一颗星',flags:'插一面旗'}[game] }}得 10 分。</p>
+      <p v-else>每{{ {tug:'答对一题',blitz:'获得一颗星',flags:'插一面旗'}[game] }}得 10 分。</p>
       <div v-if="game==='flags'" class="tip">先抢中心，再抢对角。看到「连线」可拿下本局，看到「封堵」要小心对方抢先。</div>
       <div v-else-if="game==='tug'" class="tip">盯住红色绸带，把它拉到己方终点线。每位队员可以按自己的速度打字。</div>
-      <div v-else-if="game==='blitz'" class="tip">抢答相同的词，第 4、8、12 等题得双倍星。题目切换后直接输入新词。</div>
+      <div v-else-if="game==='blitz'" class="tip">抢答相同的题，第 4、8、12 等题得双倍星。题目切换后直接输入新题。</div>
+      <div v-if="article" class="tip">
+        《{{article.title}}》按顺序逐句输入，完成一句自动提交，整篇结束后循环。文章计时为词语模式的三倍。
+      </div>
       <div v-if="round.campaign" class="route">
-        <b v-for="n in 3" :key="n" :class="{here:displayLevel===n}">{{n<displayLevel || won ? '✓' : n}} {{scenes[sceneIndex(game,n,round.scene)].name}}</b>
+        <b v-for="n in round.rounds" :key="n" :class="{here:displayLevel===n}">{{n<displayLevel || won ? '✓' : n}} {{scenes[sceneIndex(game,n,round.scene)].name}}</b>
       </div>
       <small v-if="!botInterval">以房主收到正确答案的顺序判定。中途有人离开会取消本局。</small>
+      </template>
     </section>
   </div>
 </template>
@@ -373,7 +433,15 @@ b {padding:4px 12px;border-radius:10px}
 .rank .avatar {width:36px;flex:none}
 .rank small {display:block;font-weight:400;font-size:12px}
 .series {display:flex;gap:4px;flex-wrap:wrap;justify-content:space-between;align-items:center;font-weight:700;font-size:14px;color:var(--kp-muted);margin-bottom:8px}
-.series b {font-size:12px}
+.series b {font-size:12px;overflow-wrap:anywhere}
+.journey>div {display:flex;align-items:center;gap:9px;position:relative;overflow:hidden;padding:9px;border-radius:12px;margin-bottom:8px;color:white;background:#101d43;font-weight:700}
+.journey img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.32}
+.journey .hero {width:48px;flex:none}
+.journey :not(img) {position:relative}
+.journey small {display:block;color:white;font-weight:400;font-size:12px}
+.journey strong {margin-left:auto;font-size:12px}
+.journey .passed strong {color:#ffed97}
+.rounds .series {padding:8px;background:var(--kp-subtle);border-radius:10px}
 .count span {font-size:18px;line-height:1.6}
 .stage .count {align-content:center}
 .tile em {color:#7affd0}
@@ -398,13 +466,13 @@ b {padding:4px 12px;border-radius:10px}
 .charge i {height:5px;background:#859ac655;border-radius:6px;flex:1}
 .charge .full {background:#ffae24;box-shadow:0 0 5px #ffde6f}
 .promote {position:absolute;bottom:6%;left:50%;transform:translateX(-50%);font-weight:900;white-space:nowrap;color:#714513;background:#ffe888;padding:2px 10px;border-radius:14px;pointer-events:none;animation:promote 1.6s forwards}
-.summary {background:var(--kp-subtle);border-radius:16px;padding:12px}
-.win h2 {color:#b46708}
-.lose h2 {color:var(--kp-muted)}
-@media(prefers-reduced-motion:no-preference){
-  .claimed,.summary.win h2 {animation:plant .4s ease-out}
-  .summary.lose {animation:fade .5s ease-out}
-}
+.reading {display:grid;gap:2px;margin:10px 0}
+.reading strong {font-size:clamp(18px,2.4cqw,25px);white-space:pre-wrap}
+.reading span {color:var(--kp-muted)}
+.recap {display:grid;grid-template-columns:repeat(3,1fr);background:var(--kp-subtle);border-radius:14px;margin:12px 0;padding:14px 0;font-size:13px;color:var(--kp-muted)}
+.recap strong {display:block;font-size:20px;color:var(--kp-text)}
+.recap span+span {border-left:1px solid var(--kp-line)}
+@media(prefers-reduced-motion:no-preference){.claimed {animation:plant .4s ease-out}}
 @keyframes promote {0%,75% {opacity:1}100% {opacity:0}}
 @keyframes plant {from {scale:.4;opacity:0}70% {scale:1.14}}
 @keyframes fade {from {opacity:0;translate:0 -10px}}
@@ -423,7 +491,7 @@ input:focus {border-color:var(--kp-primary)}
 input::placeholder {font-size:15px}
 .stage:has(.board)+input {margin-top:14px}
 .notice,small,p {color:var(--kp-muted);font-size:14px}
-.notice,.summary {margin-top:12px}
+.notice {margin-top:12px}
 h2,h3 {margin:0}
 .buttons {justify-content:center;margin-top:14px}
 .rank {padding:11px 8px;border-bottom:1px solid var(--kp-line)}

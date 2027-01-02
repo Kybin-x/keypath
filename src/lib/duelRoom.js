@@ -102,7 +102,7 @@ export function useDuelRoom(game, settings) {
       publish()
     } else if (room.value && Date.now()-lastPacket>10000) leave('与房主失去连接，请重新加入')
   }
-  async function connect(create, rawCode, name, lang, hero=0, scene) {
+  async function connect(create, rawCode, name, lang, hero=0, scene, options={}) {
     if (busy.value || room.value) return
     const value = create ? duelCodes[game]+String(crypto.getRandomValues(new Uint32Array(1))[0]%100000).padStart(5,'0') : rawCode.trim().toUpperCase()
     if (gameForCode(value)!==game) {
@@ -117,7 +117,7 @@ export function useDuelRoom(game, settings) {
     clock = syncTime
     code.value = value
     joined = lastPacket = Date.now()
-    const ch = socket = supabase.channel('duel-v2-'+value,{config:{presence:{key},broadcast:{self:true,ack:true}}})
+    const ch = socket = supabase.channel('duel-v3-'+value,{config:{presence:{key},broadcast:{self:true,ack:true}}})
     heartbeat = setInterval(tick,1800)
     ch.on('presence',{event:'sync'},()=>{ if (ch===socket) sync() })
       .on('broadcast',{event:'snapshot'},({payload})=>{ if (ch===socket) receive(payload) })
@@ -137,7 +137,7 @@ export function useDuelRoom(game, settings) {
           if (result!=='ok') return leave('加入失败，请重试')
           if (create) {
             owner = key
-            room.value = { game,owner:key,lang,settings:{...settings,scene},token:uid(),rev:0,players:[{key,hero,name:nickname(name),ready:true}],match:null }
+            room.value = { game,owner:key,lang,settings:{...settings,scene,rounds:options.rounds,article:options.article},token:uid(),rev:0,players:[{key,hero,name:nickname(name),ready:true}],match:null }
             busy.value = false
           }
           sync()

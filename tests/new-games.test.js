@@ -149,3 +149,20 @@ it('深海寻珠按自定义目标结算，免费提示仍会加入复习', asyn
     game:'reef', result:expect.objectContaining({ score:375, accuracy:100 }),
   }))
 })
+
+it('寻珠五层远征跨层保留积分，最后一层完成才保存',async()=>{
+  wrapper=mount(PearlDive,{props:{settings:{total:3,hintCost:4}}})
+  await wrapper.findAll('input[type=radio]')[2].setValue(true)
+  await click('开始潜水')
+  for(let i=1;i<=15;i++){
+    expect(save).not.toHaveBeenCalled()
+    await wrapper.get('.reef input').setValue('cat')
+    await vi.advanceTimersByTimeAsync(900)
+    if(i===3)expect(wrapper.get('.pilot').text()).toContain('第 2 关')
+  }
+  expect(wrapper.get('.result-stage').text()).toContain('胜利')
+  expect(save).toHaveBeenCalledTimes(1)
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({game:'reef',result:expect.objectContaining({score:375})}))
+  await click('重新选择')
+  expect(wrapper.get('.settings').text()).toContain('五层远征')
+})

@@ -1,7 +1,7 @@
 <script setup>
 import { gameSettings } from '../../lib/gameConfig'
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
-import { NButton } from 'naive-ui'
+import { NButton, NRadioGroup, NRadioButton } from 'naive-ui'
 import GameShell from './GameShell.vue'
 import { useGameRound } from '../../lib/gameRound'
 import { getGameWords } from '../../lib/gameWords'
@@ -11,7 +11,10 @@ import { playFx, playKey } from '../../lib/sound'
 
 const { settings } = defineProps({ settings: { type: Object, default: () => gameSettings('reef') } })
 
-const total = settings.total
+const layers = ref(1)
+const total = computed(()=>settings.total * layers.value)
+const level = computed(()=>layers.value===1 ? Math.min(3,1+Math.floor(pearls.value*3/total.value)) : 1+Math.floor(index.value/settings.total))
+const layerPearls = computed(()=>pearls.value-Math.floor(index.value/settings.total)*settings.total)
 const { state, score, status, begin, finish } = useGameRound('reef')
 const loading = ref(false)
 const input = ref(null)
@@ -43,11 +46,13 @@ async function start() {
   const words = [...new Set(candidates.map(w => w.toLowerCase()))]
   if (!words.length) words.push(...GAME_WORDS.en)
   const pool = []
-  deck.value = Array.from({ length: total }, () => {
+  deck.value = Array.from({ length: total.value }, () => {
     if (!pool.length) pool.push(...words)
     const [word] = pool.splice(Math.floor(Math.random() * pool.length), 1)
     return { word, meaning: gloss(word, bank.enMap) }
   })
+  // 远征先抽取全程词单，再按长度渐进。较小的词库每轮抽完才补满。
+  if (layers.value>1) deck.value.sort((a,b)=>a.word.length-b.word.length)
   hits = errors = index.value = pearls.value = 0
   review.value.clear()
   resetCard()
@@ -90,12 +95,13 @@ function read(event) {
     message.value = '珍珠入袋！ +' + points
     const durationSec = Math.max(1, Math.round((Date.now() - started) / 1000))
     timer = setTimeout(() => {
-      if (pearls.value === total) {
+      if (pearls.value === total.value) {
         accuracy.value = Math.round(100 * hits / (hits + errors))
         const cpm = Math.round(60 * hits / durationSec)
         finish('en', { durationSec, accuracy: accuracy.value, errors, cpm, wpm: Math.round(cpm / 5) })
       } else {
         index.value++
+        if (index.value%settings.total===0) playFx('win')
         resetCard()
       }
     }, 850)
@@ -106,11 +112,17 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer) })
 </script>
 
 <template>
-  <GameShell :level="Math.min(3,1+Math.floor(pearls*3/total))" game="reef" title="深海寻珠" :score="score" :state="state" @restart="start"
+  <GameShell :level="level" win @setup="state='ready'" game="reef" title="深海寻珠" :score="score" :state="state" @restart="start"
     :extra="state === 'ready' ? '' : '珍珠 ' + pearls + ' / ' + total">
     <template #setup>
       <h2>看中文，拼英文</h2>
-      <p>驾驶小潜艇，每拼对一个单词就能捡到一颗珍珠。收集 {{ total }} 颗，抵达海底宝藏。</p>
+      <n-radio-group v-model:value="layers" :disabled="loading" size="small">
+        <n-radio-button :value="1">快速潜水</n-radio-button>
+        <n-radio-button :value="3">三层探险</n-radio-button>
+        <n-radio-button :value="5">五层远征</n-radio-button>
+      </n-radio-group>
+      <p v-if="layers>1">每层 {{settings.total}} 颗珍珠，按单词长度从短到长挑战，共 {{total}} 颗。</p>
+      <p v-else>驾驶小潜艇，每拼对一个单词就能捡到一颗珍珠。收集 {{ total }} 颗，抵达海底宝藏。</p>
       <p>每词 25 分，提示一次扣 {{ settings.hintCost }} 分，输错一次扣 2 分，最低得 5 分。不限时，可以慢慢想。</p>
       <n-button type="primary" size="large" :loading="loading" @click="start">开始潜水</n-button>
     </template>
@@ -118,7 +130,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer) })
       <div aria-hidden="true" class="bubbles">
         <i v-for="i in 16" :key="i" :style="{left:i*37%100+'%', animationDelay: -i*.7+'s'}" />
       </div>
-      <div class="pearls" aria-hidden="true"><i v-for="n in total" :key="n" :class="{lit: n <= pearls}" /></div>
+      <div class="pearls" aria-hidden="true"><i v-for="n in settings.total" :key="n" :class="{lit: n <= layerPearls}" /></div>
       <div class="clue">
         <div>第 {{ index + 1 }} 词 · {{ card.word.length }} 个字母</div>
         <h2>{{ card.meaning }}</h2>

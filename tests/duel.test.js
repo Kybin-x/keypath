@@ -155,3 +155,82 @@ it('三局超时同分可平局，倒计时不重复结算',()=>{
   }
   expect(r.result.winner).toBeNull()
 })
+
+function series(mode,options={},keys=['a','b']){
+  return createDuel(mode,keys.map(key=>({key,name:key})),'en',
+    {seconds:60,goal:2,rounds:3,...options},100,'series')
+}
+
+it('五局拔河按单局领先判胜，跨局累计积分，拒收上局迟到的答案',()=>{
+  const r=series('tug',{rounds:5,article:'cloud'})
+  expect(r.boardMs).toBe(180000)
+  const old=answer(r,'b')
+  expect(old.meaning).toBe('清晨的风推开了窗')
+  expect(old.word).toBe('the wind opened my window')
+  hit(r); hit(r)
+  expect(standings(r,true)).toEqual([0,0])
+  expect(acceptMove(r,old,r.boardStart)).toBe(false)
+  expect(acceptMove(r,answer(r,'b'),r.boardStart-1)).toBe(false)
+  for (const key of ['b','a','b','a']) {
+    expect(r.result).toBeNull()
+    hit(r,key);hit(r,key)
+  }
+  expect(r.wins).toEqual([3,2])
+  expect(r.history).toHaveLength(5)
+  expect(r.result.winner).toBe(0)
+  expect(standings(r)).toEqual([6,4])
+})
+
+it('三人抢星每局重新计双倍星，题序连续，三人各胜一场算平局',()=>{
+  const r=series('blitz',{goal:5,article:'kite'},['a','b','c'])
+  const words=[]
+  for(const key of ['a','b','c']){
+    for(let i=0;i<4;i++){
+      words.push(answer(r,key).word)
+      hit(r,key)
+    }
+  }
+  expect(new Set(words).size).toBe(12)
+  expect(r.wins).toEqual([1,1,1])
+  expect(r.result.winner).toBeNull()
+  expect(standings(r)).toEqual([5,5,5])
+})
+
+it('双人擂台绝杀只赢一局，体力、蓄力和护盾重置，最后按胜局结算',()=>{
+  const r=series('arcade')
+  for(let i=0;i<8;i++)hit(r)
+  expect(r.wins).toEqual([1,0])
+  expect(r.result).toBeNull()
+  for (const p of r.players) expect(p).toMatchObject({hp:100,charge:0,shield:0,bonus:0})
+  hit(r,'b')
+  decide(r,r.end)
+  expect(r.wins).toEqual([1,1])
+  hit(r)
+  decide(r,r.end)
+  expect(r.result).toMatchObject({winner:0,reason:'总比分 2 比 1'})
+})
+
+it('五关擂台每关换对手，文章循环并保留逐句中文翻译',()=>{
+  const r=series('arcade',{rounds:5,article:'whale'},['a','bot'])
+  const rivals=new Set()
+  const first=answer(r)
+  expect(r.end-r.start).toBe(300000)
+  while(!r.result && r.turn<60){
+    rivals.add(r.players[1].hero)
+    expect(answer(r).meaning).toMatch(/[一-龥]/)
+    if(r.turn===20)expect(answer(r).word).toBe(first.word)
+    hit(r)
+  }
+  expect(rivals.size).toBe(5)
+  expect(r.result).toMatchObject({winner:0,reason:'五关全胜'})
+})
+
+it('夺旗可打五局，第三胜才结束，固定九格不加载文章',()=>{
+  const r=series('flags',{rounds:5,article:'cloud'})
+  expect(r.article).toBeUndefined()
+  for(let i=0;i<3;i++){
+    expect(r.result).toBeNull()
+    hit(r);hit(r);hit(r)
+  }
+  expect(r.result.reason).toBe('总比分 3 比 0')
+})
