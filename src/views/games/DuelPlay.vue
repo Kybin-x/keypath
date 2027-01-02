@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { NButton } from 'naive-ui'
+import EnglishHint from '../../components/EnglishHint.vue'
 import ResultStage from './ResultStage.vue'
 import { articles } from '../../data/gameArticles'
 import { boardTurn, acceptMove, botTarget, decide, flagOpportunities, isTeam, standings, starValue, targets, teamName } from '../../lib/duel'
@@ -36,11 +37,11 @@ const heroes = computed(()=>{
 })
 const effect = computed(()=>last.value && {...props.round.last,
   side:game==='blitz' ? Number(last.value!==player.value) : last.value.team})
-const article = articles.find(a=>a.id===props.round.article)
+const article = props.round.material?.article || articles.find(a=>a.id===props.round.article)
 const turn = computed(()=>boardTurn(props.round))
 const sideName = side=>isTeam(game) ? teamName(side) : props.round.players[side].name
 const delay = ()=>{
-  const size = article ? botTarget(props.round)?.word.length || 1 : 0
+  const size = (article || props.round.material?.entries) ? botTarget(props.round)?.word.length || 1 : 0
   const factor = Math.max(1,size/(lang==='en'?7:3))
   return botInterval*1000*factor*(fight ? botDelay(level.value) : 1)
 }
@@ -118,8 +119,8 @@ function type(e) {
     return
   }
   let value = el.value.trimStart().toLowerCase()
-  if (!article) value=value.trimEnd()
-  if (article && lang==='en') el.value=value
+  if (!article && !words.value.some(t=>t.word.includes(' '))) value=value.trimEnd()
+  if(lang==='en') el.value=value
   const target = words.value.find(t=>t.word===value)
   if (!target) {
     if (words.value.some(t=>t.word.startsWith(value))) prefix.value = value
@@ -309,7 +310,8 @@ onBeforeUnmount(()=>{
         <div v-if="article && playing && words.length" class="reading">
           <small>《{{article.title}}》 · {{passage.name}} · 第 {{cursor+1}} / {{article.segments.length}} 句</small>
           <strong :data-word="words[0].word"><em>{{passage[lang].slice(0,prefix.length)}}</em>{{passage[lang].slice(prefix.length)}}</strong>
-          <span v-if="lang==='en'">{{passage.zh}}</span>
+          <EnglishHint v-if="article.custom && lang==='en'" :text="passage.en" :position="prefix.length"/>
+          <span v-else-if="lang==='en'">{{passage.zh}}</span>
         </div>
         <div v-else-if="game!=='flags'" class="prompt">
           <template v-if="playing && words.length">
@@ -318,7 +320,7 @@ onBeforeUnmount(()=>{
           </template>
           <span v-else>{{ countdown ? '准备好了吗？' : '正在结算…' }}</span>
         </div>
-        <input ref="input" aria-label="对战输入" :disabled="!playing" :maxlength="article ? 80 : 16"
+        <input ref="input" aria-label="对战输入" :disabled="!playing" :maxlength="Math.max(80,...words.map(w=>w.word.length))"
           :placeholder="article ? (lang==='en'?'保留空格，忽略大小写，不打句号':'输入上方整句，不打句号') : game==='flags' ? '输入任意未占格中的词' : '在这里打字，打对自动提交'"
           autocomplete="off" autocapitalize="off" spellcheck="false"
           @input="type" @compositionstart="composing=true" @compositionend="endComposition"
@@ -338,7 +340,7 @@ onBeforeUnmount(()=>{
     <section class="side">
       <h3 v-if="result">{{round.campaign?'闯关回顾':'本场战报'}}</h3>
       <h3 v-else>{{round.campaign ? '擂台闯关' : botInterval ? '电脑陪练' : '房间 '+net.code.value }}</h3>
-      <p v-if="result">{{article?'《'+article.title+'》':lang==='en'?'英文单词':'中文词语'}} · {{round.campaign ? '通过 '+route.filter(s=>s.passed).length+' / '+round.rounds+' 关' : '共 '+(history.length || 1)+' 局'}}</p>
+      <p v-if="result">{{article?'《'+article.title+'》':round.material?.title || (lang==='en'?'英文单词':'中文词语')}} · {{round.campaign ? '通过 '+route.filter(s=>s.passed).length+' / '+round.rounds+' 关' : '共 '+(history.length || 1)+' 局'}}</p>
       <p v-else>{{ scenes[place].name }} · {{ rules }}</p>
       <div v-if="result && round.campaign" class="journey">
         <div v-for="(stop,i) in route" :key="i" :class="{passed:stop.passed}">
@@ -484,7 +486,10 @@ b {padding:4px 12px;border-radius:10px}
 .meter i {display:block;height:100%;background:linear-gradient(90deg,#8557e8,#f96598);transition:width .25s}
 .count {position:absolute;inset:0;background:#15295660;display:grid;place-items:center;color:white;font:bold 84px system-ui;text-shadow:0 5px #26447c}
 .prompt {justify-content:center;min-height:64px;font-size:17px}
-.prompt strong {font-size:32px;letter-spacing:2px}
+.prompt {flex-wrap:wrap;gap:4px 12px}
+.prompt strong {font-size:clamp(20px,3cqw,32px);letter-spacing:1px;overflow-wrap:anywhere;white-space:pre-wrap}
+.tile [data-word] {overflow-wrap:anywhere;line-height:1.1;font-size:clamp(14px,2cqw,22px)}
+.tile small {max-height:2.5em;overflow:auto}
 em {font-style:normal;color:#0da887}
 input {width:100%;box-sizing:border-box;padding:10px 6px;font-family:inherit;font-size:20px;text-align:center;border:2px solid var(--kp-line);color:inherit;background:var(--kp-subtle);border-radius:14px;outline:none}
 input:focus {border-color:var(--kp-primary)}

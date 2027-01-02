@@ -4,7 +4,8 @@ import { gameSettings } from '../../lib/gameConfig'
 import { ref, onBeforeUnmount } from 'vue'
 import { NButton, NRadioGroup, NRadioButton, NSpace, useMessage } from 'naive-ui'
 import { GAME_WORDS } from '../../data/texts'
-import { getGameWords } from '../../lib/gameWords'
+import { selectedBank } from '../../lib/materials'
+import MaterialPicker from '../../components/MaterialPicker.vue'
 import { confetti } from '../../lib/confetti'
 import { playFx } from '../../lib/sound'
 import { saveLog } from '../../lib/records'
@@ -62,12 +63,20 @@ function spawn() {
   })
 }
 
+const material=ref(null)
+const bankError=ref('')
 const loading = ref(false)
 let disposed = false
 async function start() {
   if (loading.value || state.value === 'playing') return
   loading.value = true
-  const bank = await getGameWords().catch(() => GAME_WORDS)
+  bankError.value=''
+  const bank = await selectedBank(material.value,mode.value,'crush')
+  if (!bank) {
+    bankError.value='当前词库没有符合条件的词条，请切换词库'
+    loading.value=false
+    return
+  }
   loading.value = false
   if (disposed) return
   WORDS.value = { ...bank, en: bank.arcade || bank.en }
@@ -103,7 +112,7 @@ function onInput(e) {
   handleInput(e)
 }
 function handleInput(e) {
-  const v = e.target.value
+  const v = e.target.value.toLowerCase()
   if (!v) return
   const sorted = [...blocks.value].sort((a, b) => b.y - a.y)
   const target = sorted.find(b => b.word.startsWith(v))
@@ -151,11 +160,13 @@ onBeforeUnmount(() => { disposed = true; cancelAnimationFrame(raf); clearInterva
     :extra="`❤️ ${lives} ｜ 连击 ×${combo}`" @restart="start">
     <template #setup>
       <n-space vertical align="center">
-        <n-radio-group v-model:value="mode">
+        <n-radio-group v-model:value="mode" :disabled="loading">
           <n-radio-button value="letters">字母</n-radio-button>
-          <n-radio-button value="en">英文单词</n-radio-button>
+          <n-radio-button value="en">英文单词 / 短语</n-radio-button>
           <n-radio-button value="zh">中文词语</n-radio-button>
         </n-radio-group>
+        <MaterialPicker v-model="material" :lang="mode" game="crush" :disabled="loading"/>
+        <small v-if="bankError" role="alert">{{bankError}}</small>
         <p style="opacity:.6">打出方块上的内容消除它！连续消除 3 次以上触发连击奖励。</p>
         <n-button type="primary" size="large" :loading="loading" @click="start">开始游戏</n-button>
       </n-space>

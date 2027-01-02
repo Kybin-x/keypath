@@ -3,7 +3,8 @@ import { gameSettings } from '../../lib/gameConfig'
 // 💣 拆弹游戏：限时打出正确字符序列；打错引线缩短；多关卡递增
 import { ref, onBeforeUnmount, computed } from 'vue'
 import { NButton, NSpace, useMessage } from 'naive-ui'
-import { getGameWords } from '../../lib/gameWords'
+import { selectedBank } from '../../lib/materials'
+import MaterialPicker from '../../components/MaterialPicker.vue'
 import { GAME_WORDS } from '../../data/texts'
 import { confetti } from '../../lib/confetti'
 import { playFx } from '../../lib/sound'
@@ -28,23 +29,32 @@ const exploded = ref(false)
 let timer
 const fuseSpeed = computed(() => (0.35 + level.value * 0.1) * settings.burn)
 
+const meanings=ref(null)
 let words = GAME_WORDS.en
 function genCode() {
-  const n = Math.min(2 + Math.ceil(level.value / 2), 6)
+  const n = words.some(w=>w.includes(' ') || w.length>10) ? 1 : Math.min(2 + Math.ceil(level.value / 2), 6)
   code.value = Array.from({ length: n }, () => words[Math.floor(Math.random() * words.length)]).join(' ')
   pos.value = 0
 }
 
+const material=ref(null)
+const bankError=ref('')
 const loading = ref(false)
 let disposed = false
 async function start() {
   if (loading.value || state.value === 'playing') return
   loading.value = true
-  const bank = await getGameWords().catch(() => GAME_WORDS)
+  bankError.value=''
+  const bank = await selectedBank(material.value,'en','bomb')
+  if (!bank) {
+    bankError.value='当前词库没有符合条件的词条，请切换词库'
+    loading.value=false
+    return
+  }
   loading.value = false
   if (disposed) return
-  const short = (bank.arcade || bank.en).filter(w => /^[a-z]{2,8}$/i.test(w))
-  words = short.length ? short : GAME_WORDS.en
+  words=bank.en
+  meanings.value=bank.enMap
   state.value = 'playing'
   exploded.value = false
   score.value = 0; level.value = 1; fuse.value = 100
@@ -107,6 +117,8 @@ onBeforeUnmount(() => { disposed = true; clearInterval(timer) })
     <template #setup>
       <n-space vertical align="center">
         <p style="opacity:.6">在引线烧完前打出拆弹密码！打错字符引线会加速缩短。</p>
+        <MaterialPicker v-model="material" lang="en" game="bomb" :disabled="loading"/>
+        <small v-if="bankError" role="alert">{{bankError}}</small>
         <n-button type="primary" size="large" :loading="loading" @click="start">开始拆弹</n-button>
       </n-space>
     </template>
@@ -121,7 +133,7 @@ onBeforeUnmount(() => { disposed = true; clearInterval(timer) })
       <div class="code">
         <span class="done">{{ code.slice(0, pos) }}</span><span class="cur">{{ code[pos] === ' ' ? '␣' : code[pos] }}</span><span class="rest">{{ code.slice(pos + 1) }}</span>
       </div>
-      <EnglishHint :text="code" :position="pos" />
+      <EnglishHint :meanings="meanings" :text="code" :position="pos" />
       <p class="hint">点击此区域后直接敲键盘输入</p>
     </div>
   </GameShell>

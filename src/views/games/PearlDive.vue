@@ -4,9 +4,9 @@ import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { NButton, NRadioGroup, NRadioButton } from 'naive-ui'
 import GameShell from './GameShell.vue'
 import { useGameRound } from '../../lib/gameRound'
-import { getGameWords } from '../../lib/gameWords'
+import { selectedBank } from '../../lib/materials'
+import MaterialPicker from '../../components/MaterialPicker.vue'
 import { gloss } from '../../lib/english'
-import { GAME_WORDS } from '../../data/texts'
 import { playFx, playKey } from '../../lib/sound'
 
 const { settings } = defineProps({ settings: { type: Object, default: () => gameSettings('reef') } })
@@ -16,6 +16,8 @@ const total = computed(()=>settings.total * layers.value)
 const level = computed(()=>layers.value===1 ? Math.min(3,1+Math.floor(pearls.value*3/total.value)) : 1+Math.floor(index.value/settings.total))
 const layerPearls = computed(()=>pearls.value-Math.floor(index.value/settings.total)*settings.total)
 const { state, score, status, begin, finish } = useGameRound('reef')
+const material=ref(null)
+const bankError=ref('')
 const loading = ref(false)
 const input = ref(null)
 const deck = ref([])
@@ -39,12 +41,16 @@ function resetCard() {
 async function start() {
   if (loading.value) return
   loading.value = true
-  const bank = await getGameWords().catch(() => GAME_WORDS)
+  bankError.value=''
+  const bank = await selectedBank(material.value,'en','reef')
+  if (!bank) {
+    bankError.value='当前词库没有符合条件的词条，请切换词库'
+    loading.value=false
+    return
+  }
   if (disposed) return
   loading.value = false
-  const candidates = bank.en.filter(w => /^[a-z]{3,10}$/i.test(w) && /[一-龥]/.test(gloss(w, bank.enMap)))
-  const words = [...new Set(candidates.map(w => w.toLowerCase()))]
-  if (!words.length) words.push(...GAME_WORDS.en)
+  const words = bank.en
   const pool = []
   deck.value = Array.from({ length: total.value }, () => {
     if (!pool.length) pool.push(...words)
@@ -124,7 +130,9 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer) })
       <p v-if="layers>1">每层 {{settings.total}} 颗珍珠，按单词长度从短到长挑战，共 {{total}} 颗。</p>
       <p v-else>驾驶小潜艇，每拼对一个单词就能捡到一颗珍珠。收集 {{ total }} 颗，抵达海底宝藏。</p>
       <p>每词 25 分，提示一次扣 {{ settings.hintCost }} 分，输错一次扣 2 分，最低得 5 分。不限时，可以慢慢想。</p>
-      <n-button type="primary" size="large" :loading="loading" @click="start">开始潜水</n-button>
+      <MaterialPicker v-model="material" lang="en" game="reef" :disabled="loading"/>
+        <small v-if="bankError" role="alert">{{bankError}}</small>
+        <n-button type="primary" size="large" :loading="loading" @click="start">开始潜水</n-button>
     </template>
     <div class="reef world-stage" @click="input?.focus()">
       <div aria-hidden="true" class="bubbles">

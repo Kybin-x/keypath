@@ -2,9 +2,9 @@
 import { gameSettings } from '../../lib/gameConfig'
 import { nextTick, onBeforeUnmount, ref } from 'vue'
 import { NButton, NRadioButton, NRadioGroup } from 'naive-ui'
-import { getGameWords } from '../../lib/gameWords'
+import { selectedBank } from '../../lib/materials'
+import MaterialPicker from '../../components/MaterialPicker.vue'
 import { gloss } from '../../lib/english'
-import { GAME_WORDS } from '../../data/texts'
 import { useGameRound } from '../../lib/gameRound'
 import { playFx, playKey } from '../../lib/sound'
 import GameShell from './GameShell.vue'
@@ -13,6 +13,8 @@ const { settings } = defineProps({ settings: { type: Object, default: () => game
 
 const { state, score, status, begin, finish } = useGameRound('garden')
 const lang = ref('en')
+const material=ref(null)
+const bankError=ref('')
 const loading = ref(false)
 const input = ref(null)
 const meanings = ref({})
@@ -35,14 +37,17 @@ function nextWord() {
 async function start() {
   if (loading.value) return
   loading.value = true
-  const words = await getGameWords().catch(() => GAME_WORDS)
+  bankError.value=''
+  const words = await selectedBank(material.value,lang.value,'garden')
+  if (!words) {
+    bankError.value='当前词库没有符合条件的词条，请切换词库'
+    loading.value=false
+    return
+  }
   if (disposed) return
   loading.value = false
   meanings.value = words.enMap
-  const valid = lang.value === 'en' ? /^[a-z]{1,14}$/i : /^[\u3400-\u9fff]{1,8}$/
-  const list = lang.value === 'en' ? words.arcade || words.en : words.zh
-  pool = list.filter(w => typeof w === 'string' && valid.test(w)).map(w => w.toLowerCase())
-  if (!pool.length) pool = GAME_WORDS[lang.value]
+  pool = words[lang.value]
   begin()
   errors = hits = combo.value = longest.value = flowers.value = 0
   missed.value = false
@@ -98,9 +103,11 @@ onBeforeUnmount(() => { disposed = true; clearInterval(timer) })
       <h2>用 {{ settings.seconds }} 秒种一座花园</h2>
       <p>输入完整词语，花朵就会绽放。连续拼对有额外奖励，打错后从当前字继续。</p>
       <n-radio-group v-model:value="lang" :disabled="loading">
-        <n-radio-button value="en">英文单词</n-radio-button>
+        <n-radio-button value="en">英文单词 / 短语</n-radio-button>
         <n-radio-button value="zh">中文词语</n-radio-button>
       </n-radio-group>
+        <MaterialPicker v-model="material" :lang="lang" game="garden" :disabled="loading"/>
+        <small v-if="bankError" role="alert">{{bankError}}</small>
       <p><n-button type="primary" size="large" :loading="loading" @click="start">开始种花</n-button></p>
     </template>
     <div class="garden world-stage" @click="input?.focus()">

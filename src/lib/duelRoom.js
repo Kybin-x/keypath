@@ -1,14 +1,17 @@
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { shallowRef, computed, onBeforeUnmount, ref } from 'vue'
 import { supabase } from './supabase'
 import { heroIndex } from './arcade'
 import { serverClock } from './taskTime'
-import { acceptMove, capacity, createDuel, decide, duelCodes, gameForCode, startIssue } from './duel'
+import { materialHash } from './materials'
+import { targets,attachMaterial,acceptMove, capacity, createDuel, decide, duelCodes, gameForCode, startIssue } from './duel'
 
 const uid = () => crypto.getRandomValues(new Uint32Array(2)).join('-')
 const nickname = name => String(name || '').trim().slice(0,10) || '小玩家'
 
 // Presence 只负责在线名单。房主发送带版本号的完整状态，漏收一次也能在下一次心跳恢复。
-export function useDuelRoom(game, settings) {
+export function useDuelRoom(game, settings, resolveMaterial) {
+  const material=shallowRef(null)
+  let resolving=false
   const key = uid()
   const code = ref(''), busy = ref(false), error = ref(''), room = ref(null)
   const host = computed(() => room.value?.owner===key)
@@ -30,6 +33,8 @@ export function useDuelRoom(game, settings) {
     socket = null
     if (prev) supabase.removeChannel(prev).catch(()=>{})
     room.value = null
+    material.value=null
+    resolving=false
     busy.value = false
     code.value = ''
     owner = ''
@@ -81,12 +86,27 @@ export function useDuelRoom(game, settings) {
     }
     publish()
   }
-  function receive(data) {
+  async function receive(data) {
     if (host.value || !owner || data?.owner!==owner || data.game!==game || data.rev<=(room.value?.rev || 0)) return
     if (!Array.isArray(data.players) || !data.players.some(p=>p.key===key)) {
       if (data.match || data.players?.length>=capacity(game)) leave(data.match ? '比赛已经开始，请等下一局' : '房间已满')
       return
     }
+    if(!room.value && data.settings?.source){
+      if(resolving)return
+      resolving=true
+      const seq=generation
+      try {
+        const local=await resolveMaterial(data.lang,data.settings.source)
+        if(seq!==generation)return
+        material.value=local
+        resolving=false
+      }catch(e){
+        if(seq===generation) leave(e.message || '无法加载房间资料')
+        return
+      }
+    }
+    if(data.match)attachMaterial(data.match,material.value)
     if (!room.value && Math.abs(data.sent-now())>1000) {
       const delta = data.sent - Date.now()
       clock = () => Date.now()+delta
@@ -112,12 +132,13 @@ export function useDuelRoom(game, settings) {
     leave()
     busy.value = true
     const seq = generation
+    if(create) material.value=options.material
     const syncTime = await Promise.race([serverClock().catch(()=>Date.now),new Promise(resolve=>setTimeout(()=>resolve(Date.now),2200))])
     if (generation!==seq) return
     clock = syncTime
     code.value = value
     joined = lastPacket = Date.now()
-    const ch = socket = supabase.channel('duel-v3-'+value,{config:{presence:{key},broadcast:{self:true,ack:true}}})
+    const ch = socket = supabase.channel('duel-v4-'+value,{config:{presence:{key},broadcast:{self:true,ack:true}}})
     heartbeat = setInterval(tick,1800)
     ch.on('presence',{event:'sync'},()=>{ if (ch===socket) sync() })
       .on('broadcast',{event:'snapshot'},({payload})=>{ if (ch===socket) receive(payload) })
@@ -126,8 +147,12 @@ export function useDuelRoom(game, settings) {
         const p = room.value.players.find(p=>p.key===payload.key)
         if (p && p.key!==key) { p.ready = payload.ready===true; publish() }
       })
-      .on('broadcast',{event:'move'},({payload})=>{
-        if (ch===socket && host.value && acceptMove(match.value,payload,now())) publish()
+      .on('broadcast',{event:'move'},async({payload})=>{
+        const current=match.value
+        if(ch!==socket || !host.value || !current || !payload)return
+        const word=targets(current,payload.key).find(t=>t.index===payload.index)?.word
+        if(!word || payload.proof!==await materialHash([current.id,payload.key,payload.hits,word]))return
+        if(ch===socket && current===match.value && acceptMove(current,{...payload,word},now())) publish()
       })
       .subscribe(async status=>{
         if (ch!==socket) return
@@ -137,7 +162,7 @@ export function useDuelRoom(game, settings) {
           if (result!=='ok') return leave('加入失败，请重试')
           if (create) {
             owner = key
-            room.value = { game,owner:key,lang,settings:{...settings,scene,rounds:options.rounds,article:options.article},token:uid(),rev:0,players:[{key,hero,name:nickname(name),ready:true}],match:null }
+            room.value = { game,owner:key,lang,settings:{...settings,scene,rounds:options.rounds,article:options.article,source:options.material?.descriptor},token:uid(),rev:0,players:[{key,hero,name:nickname(name),ready:true}],match:null }
             busy.value = false
           }
           sync()
@@ -150,7 +175,7 @@ export function useDuelRoom(game, settings) {
   function start() {
     if (!host.value || issue.value || match.value) return
     const r = room.value
-    r.match = createDuel(game,r.players,r.lang,r.settings,now()+3200,uid())
+    r.match = createDuel(game,r.players,r.lang,r.settings,now()+3200,uid(),material.value)
     publish()
   }
   function expire() {
@@ -160,6 +185,10 @@ export function useDuelRoom(game, settings) {
       if (match.value.result || level!==match.value.level) publish()
     }
   }
-  return { key,room,match,me,host,code,busy,error,issue,connect,leave,ready,start,now,expire,
-    rematch:()=>backToLobby(),submit:move=>send('move',move) }
+  async function submit({word,...move}){
+    const proof=await materialHash([move.id,move.key,move.hits,word])
+    if(move.id===match.value?.id)send('move',{...move,proof})
+  }
+  return { key,room,match,material,me,host,code,busy,error,issue,connect,leave,ready,start,now,expire,
+    rematch:()=>backToLobby(),submit }
 }

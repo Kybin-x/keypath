@@ -4,7 +4,8 @@ import { gameSettings } from '../../lib/gameConfig'
 import { ref, onBeforeUnmount } from 'vue'
 import { NButton, NRadioGroup, NRadioButton, NSpace, useMessage } from 'naive-ui'
 import { GAME_WORDS } from '../../data/texts'
-import { getGameWords } from '../../lib/gameWords'
+import { selectedBank } from '../../lib/materials'
+import MaterialPicker from '../../components/MaterialPicker.vue'
 import { confetti } from '../../lib/confetti'
 import { playFx } from '../../lib/sound'
 import { saveLog } from '../../lib/records'
@@ -30,15 +31,25 @@ function popMole() {
   if (!empty.length) return
   const h = empty[Math.floor(Math.random() * empty.length)]
   const words = mode.value === 'letters' ? WORDS.value.letters : WORDS.value[mode.value]
-  h.mole = { word: words[Math.floor(Math.random() * words.length)], typed: 0, ttl: Date.now() + (mode.value === 'letters' ? 2600 : 4200) }
+  const word = words[Math.floor(Math.random() * words.length)]
+  const ttl = mode.value==='letters' ? 2600 : 4200 + Math.max(0,word.length-6)*400
+  h.mole = { word, typed: 0, ttl: Date.now()+ttl }
 }
 
+const material=ref(null)
+const bankError=ref('')
 const loading = ref(false)
 let disposed = false
 async function start() {
   if (loading.value || state.value === 'playing') return
   loading.value = true
-  const bank = await getGameWords().catch(() => GAME_WORDS)
+  bankError.value=''
+  const bank = await selectedBank(material.value,mode.value,'mole')
+  if (!bank) {
+    bankError.value='当前词库没有符合条件的词条，请切换词库'
+    loading.value=false
+    return
+  }
   loading.value = false
   if (disposed) return
   WORDS.value = { ...bank, en: bank.arcade || bank.en }
@@ -64,9 +75,9 @@ function onInput(e) {
   handleInput(e)
 }
 function handleInput(e) {
-  const v = e.target.value
+  const v = e.target.value.toLowerCase()
   if (!v) return
-  const withMole = holes.value.filter(h => h.mole)
+  const withMole = holes.value.filter(h => h.mole && !h.bonk)
   const target = withMole.find(h => h.mole.word.startsWith(v))
   if (target) {
     target.mole.typed = v.length
@@ -106,11 +117,13 @@ onBeforeUnmount(() => { disposed = true; clearInterval(popTimer); clearInterval(
   <GameShell :level="1+Math.floor(hits/6)" game="mole" title="打地鼠 MoleType" :score="score" :state="state" :extra="`⏱ ${timeLeft}s`" @restart="start">
     <template #setup>
       <n-space vertical align="center">
-        <n-radio-group v-model:value="mode">
+        <n-radio-group v-model:value="mode" :disabled="loading">
           <n-radio-button value="letters">字母（入门）</n-radio-button>
-          <n-radio-button value="en">英文单词</n-radio-button>
+          <n-radio-button value="en">英文单词 / 短语</n-radio-button>
           <n-radio-button value="zh">中文词语</n-radio-button>
         </n-radio-group>
+        <MaterialPicker v-model="material" :lang="mode" game="mole" :disabled="loading"/>
+        <small v-if="bankError" role="alert">{{bankError}}</small>
         <p style="opacity:.6">{{ settings.seconds }} 秒限时！打出地鼠头上的内容击打它。</p>
         <n-button type="primary" size="large" :loading="loading" @click="start">开始游戏</n-button>
       </n-space>

@@ -7,11 +7,13 @@ import {
   NRadioGroup, NRadioButton, useMessage, NEmpty,
 } from 'naive-ui'
 import { useUserStore } from '../stores/user'
-import { supabase, dbAvailable } from '../lib/supabase'
+import { supabase } from '../lib/supabase'
 import { useRoute } from 'vue-router'
 import { reviewKeys, reviewDrill } from '../lib/review'
 import { KEY_DRILLS, LOCAL_TEXTS } from '../data/texts'
 import KeyDrills from '../components/KeyDrills.vue'
+import MaterialPicker from '../components/MaterialPicker.vue'
+import { isList,loadLibrary,readMaterial,saveMaterial,selectedBank } from '../lib/materials'
 import { getGameWords } from '../lib/gameWords'
 import { saveLog } from '../lib/records'
 import TypingEngine from '../components/TypingEngine.vue'
@@ -53,16 +55,11 @@ const effectiveDuration = computed(() => duration.value === -1 ? Math.max(1, cus
 
 onMounted(loadTexts)
 async function loadTexts() {
-  if (await dbAvailable()) {
-    const { data } = await supabase.from('texts').select('*').order('created_at')
-    if (data?.length) {
-      // 数据库已按会话、所属班级及共享范围筛选。
-      texts.value = data.filter(t => t.source === 'builtin').map(checkedText)
-      myTexts.value = data.filter(t => t.source === 'user' && t.owner_id === user.user?.id).map(checkedText)
-      return
-    }
-  }
-  texts.value = LOCAL_TEXTS
+  try {
+    const data=await loadLibrary(user.user?.id)
+    texts.value=data.filter(t=>!t.mine)
+    myTexts.value=data.filter(t=>t.mine && !isList(t))
+  } catch { texts.value=LOCAL_TEXTS }
 }
 
 const catFilter = ref('all')
@@ -78,11 +75,12 @@ function startDrill(d) {
   phase.value = 'typing'
 }
 function startText(t) {
-  current.value = { title: t.title, content: t.content, id: t.id, lang: textLanguage(t) }
+  current.value = { title: t.title, content: t.content, id: t.temporary ? null : t.id, lang: textLanguage(t) }
   phase.value = 'typing'
 }
 
 // ---- 单词练习（同步显示中文释义） ----
+const wordMaterial=ref(null)
 const wordLang = ref('en')         // en | zh
 const wordCount = ref(20)
 const wordCustomCount = ref(20)
@@ -93,7 +91,8 @@ async function loadWordStats() {
 }
 onMounted(loadWordStats)
 async function startWords() {
-  const wb = await getGameWords()
+  const wb=await selectedBank(wordMaterial.value,wordLang.value,'practice')
+  if(!wb)return message.warning('请换一份词库')
   const count = wordCount.value === -1 ? wordCustomCount.value : wordCount.value
   if (wordLang.value === 'zh') {
     const list = [...wb.zh].sort(() => Math.random() - 0.5).slice(0, count === 0 ? wb.zh.length : count)
@@ -105,7 +104,7 @@ async function startWords() {
   } else {
     const list = [...wb.en].sort(() => Math.random() - 0.5).slice(0, count === 0 ? wb.en.length : count)
     current.value = {
-      title: `英文单词练习（${list.length} 词）`, id: null,
+      title: `英文词汇练习（${list.length} 词）`, id: null,
       content: list.join(' '), meanings: wb.enMap,
       isWords: true, lang: 'en',
     }
@@ -152,80 +151,43 @@ const customTitle = ref('')
 const customContent = ref('')
 const customLang = ref('zh')
 
-async function readFile({ file }) {
-  const f = file.file
-  if (f.name.endsWith('.txt')) {
-    customContent.value = await f.text()
-    if (!customTitle.value) customTitle.value = f.name.replace(/\.txt$/, '')
-  } else if (f.name.endsWith('.docx')) {
-    try {
-      const JSZipLike = await loadDocx(f)
-      customContent.value = JSZipLike
-      if (!customTitle.value) customTitle.value = f.name.replace(/\.docx$/, '')
-    } catch { message.error('docx 解析失败，请将内容复制粘贴到文本框') }
-  } else {
-    message.warning('仅支持 .txt / .docx 文件')
+async function readFile({ file, onFinish, onError }) {
+  try {
+    customContent.value = await readMaterial(file.file, false)
+    customTitle.value ||= file.name.replace(/\.[^.]+$/, '')
+    onFinish()
+  } catch (e) {
+    message.error(e.message || '解析失败，请将内容粘贴到文本框')
+    onError()
   }
-  return false
 }
 
-// 轻量 docx 文本提取（docx 是 zip，借助 DecompressionStream 解出 document.xml）
-async function loadDocx(file) {
-  const buf = new Uint8Array(await file.arrayBuffer())
-  const view = new DataView(buf.buffer)
-  // 查找 central directory 中的 word/document.xml
-  for (let i = buf.length - 22; i >= 0; i--) {
-    if (view.getUint32(i, true) === 0x06054b50) {
-      let off = view.getUint32(i + 16, true)
-      const count = view.getUint16(i + 10, true)
-      for (let n = 0; n < count; n++) {
-        const sig = view.getUint32(off, true)
-        if (sig !== 0x02014b50) break
-        const nameLen = view.getUint16(off + 28, true)
-        const extraLen = view.getUint16(off + 30, true)
-        const cmtLen = view.getUint16(off + 32, true)
-        const localOff = view.getUint32(off + 42, true)
-        const name = new TextDecoder().decode(buf.slice(off + 46, off + 46 + nameLen))
-        if (name === 'word/document.xml') {
-          const lNameLen = view.getUint16(localOff + 26, true)
-          const lExtraLen = view.getUint16(localOff + 28, true)
-          const compSize = view.getUint32(off + 20, true)
-          const method = view.getUint16(off + 10, true)
-          const dataStart = localOff + 30 + lNameLen + lExtraLen
-          const raw = buf.slice(dataStart, dataStart + compSize)
-          let xmlBytes = raw
-          if (method === 8) {
-            const ds = new DecompressionStream('deflate-raw')
-            const stream = new Blob([raw]).stream().pipeThrough(ds)
-            xmlBytes = new Uint8Array(await new Response(stream).arrayBuffer())
-          }
-          const xml = new TextDecoder().decode(xmlBytes)
-          return xml.replace(/<w:p[ >]/g, '\n$&').replace(/<[^>]+>/g, '').replace(/\n{2,}/g, '\n').trim()
-        }
-        off += 46 + nameLen + extraLen + cmtLen
-      }
-    }
-  }
-  throw new Error('not a docx')
-}
-
+const savingText = ref(false)
 async function saveCustom(andStart) {
+  if (savingText.value) return
   if (!customContent.value.trim()) return message.warning('请输入文稿内容')
-  const t = checkedText({ title: customTitle.value.trim() || '自定义文稿', content: customContent.value.trim(), lang: customLang.value })
+  const t = checkedText({ title: customTitle.value.trim() || '自定义文稿', content: customContent.value.trim(), lang: customLang.value, kind: 'text' })
   if (t.lang !== customLang.value) message.info('正文没有汉字，已按实际内容调整文稿语言')
-  if (user.isLogin && (await dbAvailable())) {
-    const { data, error } = await supabase.from('texts')
-      .insert({ ...t, source: 'user', owner_id: user.user.id, difficulty: 1 }).select().single()
-    if (!error && data) { myTexts.value.push(data); message.success('已保存到个人文稿库') }
-  } else {
-    message.info('访客模式：文稿仅本次可用')
-  }
-  showCustom.value = false
-  if (andStart) startText(t)
+  const owner = user.user?.id
+  savingText.value = true
+  try {
+    const row = await saveMaterial(t, owner)
+    if (owner !== user.user?.id) return
+    myTexts.value.unshift(row)
+    message.success(row.temporary ? '本页临时使用，登录后可长期保存' : '已保存到个人文稿库')
+    showCustom.value = false
+    customContent.value = customTitle.value = ''
+    if (andStart) startText(row)
+  } catch (e) { message.error(e.message) }
+  finally { savingText.value = false }
 }
 
 async function deleteMyText(t) {
-  await supabase.from('texts').delete().eq('id', t.id)
+  if (!t.temporary) {
+    const { data } = await supabase.from('texts').delete().eq('id', t.id)
+      .eq('source','user').eq('owner_id',user.user.id).select('id')
+    if (!data?.length) return message.error('删除失败，请重试')
+  }
   myTexts.value = myTexts.value.filter(x => x.id !== t.id)
 }
 
@@ -272,7 +234,7 @@ const DIFF = ['', '初级', '中级', '高级']
               <div class="lang-card" :class="{ active: wordLang === 'en' }" @click="wordLang = 'en'">
                 <span class="lc-icon">Aa</span>
                 <div class="lc-body">
-                  <div class="lc-title">英文单词</div>
+                  <div class="lc-title">英文单词 / 短语</div>
                   <div class="lc-desc">同步显示中文释义</div>
                 </div>
                 <span class="lc-badge">{{ wordStats.enTotal }} 词</span>
@@ -287,6 +249,7 @@ const DIFF = ['', '初级', '中级', '高级']
               </div>
             </div>
 
+            <MaterialPicker v-model="wordMaterial" :lang="wordLang" game="practice"/>
             <!-- 数量 + 开始 -->
             <div class="count-row">
               <span class="count-label">练习数量</span>
@@ -305,7 +268,7 @@ const DIFF = ['', '初级', '中级', '高级']
               </n-button>
             </div>
             <p class="word-hint">
-              {{ wordLang === 'en' ? '输入时同步显示当前单词的中文释义。' : '词库由老师在后台「词库管理」中配置，支持批量导入。' }}
+              {{ wordLang === 'en' ? '输入时同步显示当前单词的中文释义。' : '可以使用网站词库，也可以上传自己的中文词语。' }}
             </p>
           </div>
         </n-tab-pane>
@@ -395,8 +358,8 @@ const DIFF = ['', '初级', '中级', '高级']
         </n-upload>
         <n-input v-model:value="customContent" type="textarea" :rows="8" placeholder="或直接粘贴文稿内容…" />
         <n-space justify="end">
-          <n-button @click="saveCustom(false)">仅保存</n-button>
-          <n-button type="primary" @click="saveCustom(true)">保存并开始练习</n-button>
+          <n-button :disabled="savingText" @click="saveCustom(false)">{{user.isLogin?'仅保存':'本页暂存'}}</n-button>
+          <n-button type="primary" :loading="savingText" @click="saveCustom(true)">{{user.isLogin?'保存并开始练习':'开始练习'}}</n-button>
         </n-space>
       </n-space>
     </n-modal>

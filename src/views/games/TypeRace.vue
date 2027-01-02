@@ -3,8 +3,10 @@ import { useRoute } from 'vue-router'
 import { gameSettings } from '../../lib/gameConfig'
 // 🏃 赛跑竞速：打字速度控制奔跑；多人实时对战（Supabase Realtime 房间）或单人挑战电脑
 import { ref, computed, onBeforeUnmount, onMounted } from 'vue'
-import { NButton, NSpace, NInput, NCard, NTag, useMessage, NRadioGroup, NRadioButton, NSelect } from 'naive-ui'
-import { supabase, dbAvailable } from '../../lib/supabase'
+import { NButton, NSpace, NInput, NCard, NTag, useMessage, NRadioGroup, NRadioButton } from 'naive-ui'
+import MaterialPicker from '../../components/MaterialPicker.vue'
+import { loadLibrary, materialHash } from '../../lib/materials'
+import { supabase } from '../../lib/supabase'
 import { useUserStore } from '../../stores/user'
 import { LOCAL_TEXTS } from '../../data/texts'
 import { confetti } from '../../lib/confetti'
@@ -33,56 +35,51 @@ const finishOrder = ref([])
 const isHost = ref(false)
 const textChoice = ref('zh')
 
-// 文稿选择：null = 随机，'id' = 管理员指定或用户自选
+// 个人文稿必须由玩家主动指定。
 const availableTexts = ref([])
-const selectedTextId = ref(null)   // null 表示随机
-const checkingPin = ref(!!settings.textId)
+const selected = ref(null)
+const checkingPin = ref(true)
+const raceLang = ref('zh')
+const raceSource = ref(null)
 const pinnedTextId = ref(null)     // 管理员指定
 const textSelectMode = ref('random')  // random | pick
 
-const textOptions = computed(() => [
-  { label: '随机（按语言）', value: null },
-  ...availableTexts.value.map(t => ({ label: `${t.title}（${t.lang}）`, value: t.id })),
-])
 
 onMounted(async () => {
   try {
-    if (await dbAvailable()) {
-      const { data: txts } = await supabase.from('texts').select('id, title, content, lang').eq('source', 'builtin').order('title')
-      if (settings.textId && txts?.some(t => t.id === settings.textId)) {
-        pinnedTextId.value = settings.textId
-        selectedTextId.value = settings.textId
-        textSelectMode.value = 'pick'
-      }
-      if (txts?.length) availableTexts.value = txts
+    availableTexts.value=(await loadLibrary(user.user?.id)).filter(t=>t.kind==='text')
+    if(settings.textId && availableTexts.value.some(t=>t.id===settings.textId && !t.mine)){
+      pinnedTextId.value=settings.textId
+      selected.value=availableTexts.value.find(t=>t.id===settings.textId)
+      textSelectMode.value='pick'
     }
-  } catch { /* 使用本地文稿 */ }
-  finally { checkingPin.value = false }
+  }catch{ availableTexts.value=LOCAL_TEXTS }
+  finally{checkingPin.value=false}
 })
 
 let channel = null
 let botTimer = null
 let cdTimer = null
+let joinTimer = null
 
 function pickText() {
-  // 优先用选中文稿
-  const chosenId = pinnedTextId.value || (textSelectMode.value === 'pick' ? selectedTextId.value : null)
-  if (chosenId) {
-    const t = availableTexts.value.find(x => x.id === chosenId)
-    if (t) return t.content
-  }
-  // 随机按语言
-  const pool = availableTexts.value.length
-    ? availableTexts.value.filter(t => t.lang === textChoice.value)
-    : LOCAL_TEXTS.filter(t => t.lang === textChoice.value)
-  const src = pool.length ? pool : (availableTexts.value.length ? availableTexts.value : LOCAL_TEXTS)
-  return src[Math.floor(Math.random() * src.length)].content
+  if(textSelectMode.value==='pick' && selected.value)return selected.value
+  // 随机抽取仅使用网站文稿，个人文稿必须明确选用。
+  const pool=availableTexts.value.filter(t=>!t.mine && t.lang===textChoice.value)
+  const src=pool.length ? pool : LOCAL_TEXTS.filter(t=>t.lang===textChoice.value)
+  return src[Math.floor(Math.random()*src.length)]
+}
+function useText(t){
+  raceLang.value=t.lang
+  raceText.value=t.content
 }
 
 // ---------- 单人模式（挑战电脑） ----------
 function startSolo() {
+  if(checkingPin.value)return
+  if(textSelectMode.value==='pick' && !selected.value)return message.warning('请先选择文稿')
   mode.value = 'solo'
-  raceText.value = pickText()
+  useText(pickText())
   players.value = {
     [myKey.value]: { name: myName.value, progress: 0, cpm: 0, done: false },
     bot1: { name: '🤖 小键', progress: 0, cpm: 0, done: false, bot: settings.slow },
@@ -93,6 +90,11 @@ function startSolo() {
 
 // ---------- 多人房间 ----------
 async function createRoom() {
+  if(checkingPin.value)return
+  if(textSelectMode.value==='pick' && !selected.value)return message.warning('请先选择文稿')
+  const doc=pickText()
+  useText(doc)
+  raceSource.value={id:doc.mine?null:doc.id,hash:await materialHash([doc.lang,doc.content])}
   isHost.value = true
   roomCode.value = Math.random().toString(36).slice(2, 6).toUpperCase()
   await joinChannel(roomCode.value)
@@ -101,6 +103,7 @@ async function createRoom() {
 }
 
 async function joinRoom() {
+  if(checkingPin.value)return
   if (!joinCode.value.trim()) return message.warning('请输入房间码')
   isHost.value = false
   roomCode.value = joinCode.value.trim().toUpperCase()
@@ -110,19 +113,48 @@ async function joinRoom() {
 }
 
 async function joinChannel(code) {
-  channel = supabase.channel(`race-${code}`, { config: { presence: { key: myKey.value }, broadcast: { self: true } } })
+  const current = channel = supabase.channel(`race-v2-${code}`, { config: { presence: { key: myKey.value }, broadcast: { self: true } } })
+  if(!isHost.value) joinTimer=setTimeout(()=>{
+    if(current===channel && !raceSource.value){
+      message.warning('未找到房主，请核对房间码并确认双方已刷新页面')
+      restart()
+    }
+  },15000)
   channel
-    .on('presence', { event: 'sync' }, () => {
-      const st = channel.presenceState()
+    .on('presence', { event: 'sync' }, async () => {
+      if(current!==channel)return
+      const st = current.presenceState()
       const next = {}
       for (const [key, metas] of Object.entries(st)) {
         const old = players.value[key]
-        next[key] = { name: metas[0]?.name || key, progress: old?.progress || 0, cpm: old?.cpm || 0, done: old?.done || false }
+        next[key] = { verified:metas[0]?.verified, name: metas[0]?.name || key, progress: old?.progress || 0, cpm: old?.cpm || 0, done: old?.done || false }
       }
       players.value = next
+      if(!isHost.value && !raceSource.value){
+        const host=Object.values(st).flat().find(m=>m.source)?.source
+        if(!host)return
+        raceSource.value=host
+        const doc=host.id ? [...availableTexts.value,...LOCAL_TEXTS].find(t=>t.id===host.id && !t.mine)
+          : textSelectMode.value==='pick' && selected.value?.mine && selected.value
+        const ok=doc && await materialHash([doc.lang,doc.content])===host.hash
+        if(current!==channel)return
+        if(!ok || (pinnedTextId.value && doc.id!==pinnedTextId.value)){
+          message.warning(host.id?'没有相同的可用文稿，请核对老师指定的文稿或共享权限':'请先指定与房主内容相同的个人文稿')
+          restart()
+          return
+        }
+        clearTimeout(joinTimer)
+        useText(doc)
+        // 校验后一次性登记，避免两次 presence 更新相互覆盖。
+        const status=await current.track({name:myName.value,verified:host.hash}).catch(()=>'error')
+        if(current===channel && status!=='ok'){
+          message.warning('加入失败，请重试')
+          restart()
+        }
+      }
     })
     .on('broadcast', { event: 'start' }, ({ payload }) => {
-      raceText.value = payload.text
+      if(current!==channel || state.value!=='lobby' || !raceSource.value || payload.hash!==raceSource.value.hash)return
       beginCountdown()
     })
     .on('broadcast', { event: 'progress' }, ({ payload }) => {
@@ -131,13 +163,14 @@ async function joinChannel(code) {
       if (payload.done && !finishOrder.value.includes(payload.key)) finishOrder.value.push(payload.key)
     })
     .subscribe(async (status) => {
-      if (status === 'SUBSCRIBED') await channel.track({ name: myName.value })
+      if(current!==channel)return
+      if (status === 'SUBSCRIBED' && isHost.value) await current.track({name:myName.value,source:raceSource.value,verified:raceSource.value.hash})
       else if (status === 'CHANNEL_ERROR') message.error('无法连接对战服务器（需要数据库已初始化且 Realtime 可用）')
     })
 }
 
 function hostStart() {
-  channel?.send({ type: 'broadcast', event: 'start', payload: { text: pickText() } })
+  channel?.send({ type: 'broadcast', event: 'start', payload: { hash:raceSource.value.hash } })
 }
 
 // ---------- 比赛流程 ----------
@@ -190,7 +223,7 @@ async function onFinish(s) {
   state.value = 'over'
   playFx(rank === 1 ? 'win' : 'lose')
   if (rank === 1) confetti({ count: 90 })
-  const { unlocked } = await saveLog({ kind: 'game', game: 'race', lang: textChoice.value, result: { score: score.value, cpm: s.cpm, accuracy: s.accuracy, durationSec: s.durationSec, activeSec: s.activeSec } })
+  const { unlocked } = await saveLog({ kind: 'game', game: 'race', lang: raceLang.value, result: { score: score.value, cpm: s.cpm, wpm:raceLang.value==='en'?s.wpm:0, accuracy: s.accuracy, durationSec: s.durationSec, activeSec: s.activeSec } })
   unlocked.forEach(a => message.info(`${a.icon} 解锁成就：${a.title}`))
 }
 
@@ -201,6 +234,7 @@ const ranking = computed(() => Object.entries(players.value)
 const myRank = computed(() => ranking.value.findIndex(p => p.key === myKey.value) + 1)
 
 function cleanup() {
+  clearTimeout(joinTimer)
   clearInterval(botTimer); clearInterval(cdTimer)
   if (channel) { supabase.removeChannel(channel); channel = null }
 }
@@ -210,6 +244,8 @@ function restart() {
   cleanup()
   state.value = 'ready'
   players.value = {}
+  raceSource.value=null
+  raceText.value=''
 }
 </script>
 
@@ -227,9 +263,10 @@ function restart() {
             <n-radio-button value="zh">中文</n-radio-button>
             <n-radio-button value="en">英文</n-radio-button>
           </n-radio-group>
-          <n-select v-if="textSelectMode === 'pick'" v-model:value="selectedTextId"
-            :options="textOptions" style="width:min(320px,75vw)" placeholder="选择文稿"
-            :disabled="!!pinnedTextId" />
+          <MaterialPicker v-if="textSelectMode==='pick'" v-model="selected" kind="text"
+            :library="availableTexts" placeholder="请选择文稿" :disabled="!!pinnedTextId"
+            style="width:min(360px,75vw)" @saved="availableTexts.unshift($event)"/>
+          <small v-if="textSelectMode==='pick' && selected?.mine">个人文稿联机时，双方须先指定内容相同的文稿。</small>
           <span v-if="pinnedTextId" style="font-size:12px;opacity:.55">📌 老师已指定文稿</span>
         </n-space>
         <n-space>
@@ -238,7 +275,7 @@ function restart() {
         </n-space>
         <n-space align="center">
           <n-input v-model:value="joinCode" placeholder="输入房间码" style="width: 140px" @keyup.enter="joinRoom" />
-          <n-button @click="joinRoom">加入房间</n-button>
+          <n-button :disabled="checkingPin" @click="joinRoom">加入房间</n-button>
         </n-space>
       </n-space>
     </template>
@@ -251,7 +288,7 @@ function restart() {
       <n-space justify="center" style="margin: 12px 0">
         <n-tag v-for="(p, k) in players" :key="k" round :type="k === myKey ? 'success' : 'default'">{{ p.name }}</n-tag>
       </n-space>
-      <n-button v-if="isHost" type="primary" size="large" :disabled="Object.keys(players).length < 1" @click="hostStart">开始比赛 🏁</n-button>
+      <n-button v-if="isHost" type="primary" size="large" :disabled="!players[myKey] || ranking.length<2 || ranking.some(p=>p.verified!==raceSource?.hash)" @click="hostStart">开始比赛 🏁</n-button>
       <p v-else style="opacity:.6">等待房主开始…</p>
     </n-card>
 

@@ -22,7 +22,7 @@ it('逐句对战与冒险全文一致，每条英文均有中文释义',()=>{
   }
 })
 it('五章文章未达标重练本章，英文显示中文译文，过关仅保存一次',async()=>{
-  const w=mount(TypeQuest,{global:{stubs:{TypingEngine:{name:'TypingEngine',props:{text:String,preventPaste:Boolean},template:'<div>{{text}}</div>'}}}})
+  const w=mount(TypeQuest,{global:{stubs:{MaterialPicker:true,TypingEngine:{name:'TypingEngine',props:{text:String,preventPaste:Boolean},template:'<div>{{text}}</div>'}}}})
   await w.findAll('.books button')[1].trigger('click')
   await w.findAll('input[type=radio]')[1].setValue(true)
   await w.get('.settings .n-button').trigger('click')

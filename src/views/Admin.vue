@@ -1,4 +1,5 @@
 <script setup>
+import { isList } from '../lib/materials'
 import { checkedText, taskRecordLanguage, textLanguage } from '../lib/textLanguage'
 import { eligible, speedLabel, targetLabel } from '../lib/ranking'
 import AdminToolbar from '../components/admin/AdminToolbar.vue'
@@ -52,7 +53,7 @@ async function loadAll() {
     ['班级', classes, () => supabase.from('classes').select('*').order('name')],
     ['学生', students, () => fetchAllRows(() => supabase.from('users').select('id, student_no, name, class_id, role').eq('role', 'student').order('student_no').order('id'))],
     ['教师', teachers, () => supabase.from('users').select('id, student_no, name, role, created_at').in('role', ['teacher', 'super']).order('created_at')],
-    ['文稿', texts, async () => (await fetchAllRows(() => supabase.from('texts').select('*').order('created_at').order('id'))).map(checkedText)],
+    ['文稿', texts, async () => (await fetchAllRows(() => supabase.from('texts').select('*').order('created_at').order('id'))).filter(t=>!isList(t)).map(checkedText)],
     ['任务', tasks, () => fetchAllRows(() => supabase.from('tasks').select('*').order('created_at', { ascending: false }).order('id'))],
     ['学生指派', taskStudents, () => fetchAllRows(() => supabase.from('task_students').select('task_id, student_id').order('task_id').order('student_id'))],
     ['任务成绩', records, () => fetchAllRows(() => supabase.from('task_records').select('*').order('submitted_at').order('id'))],

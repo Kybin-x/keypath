@@ -2,7 +2,7 @@ import { articles } from '../data/gameArticles'
 import { prepareFighters, heroIndex, initArcade, strike, timeOut } from './arcade'
 import { duelWords, meanings } from '../data/duelWords'
 
-// 房间以内置题库的索引同步题序，不传班级私有词库、文稿或输入过程。
+// 房间以双方已核对的资料索引同步题序，不传班级私有词库、文稿或输入过程。
 export const duelCodes = { arcade:'A', tug:'T', blitz:'B', flags:'F' }
 export const gameForCode = code => /^[ATBF]\d{5}$/.test(code)
   ? Object.keys(duelCodes).find(k => duelCodes[k] === code[0]) : null
@@ -24,15 +24,20 @@ export function duelSeconds(settings,campaign=false) {
   return Math.round(settings.seconds*scale*(campaign && settings.rounds===5 ? 5/3 : 1))
 }
 
-export function createDuel(game, players, lang, settings, start, id) {
-  const article = game==='flags' ? null : articles.find(a=>a.id===settings.article)
-  const deck = article ? [] : duelWords[lang].map((_,i) => i)
+// 本地资料不可枚举，广播和序列化快照时仅保留题序。
+export function attachMaterial(match,material) {
+  if(material) Object.defineProperty(match,'material',{value:material,configurable:true})
+  return match
+}
+export function createDuel(game, players, lang, settings, start, id,material) {
+  const article = game==='flags' ? null : material?.article || articles.find(a=>a.id===settings.article)
+  const deck = article ? [] : (material?.entries || duelWords[lang]).map((_,i) => i)
   for (let i=deck.length-1;i>0;i--) {
     const j = Math.floor(Math.random()*(i+1))
     ;[deck[i],deck[j]] = [deck[j],deck[i]]
   }
   const match = {
-    article:article?.id, scene:settings.scene, id, game, lang, start, goal:settings.goal,
+    article:article?.custom?'library':article?.id, scene:settings.scene, id, game, lang, start, goal:settings.goal,
     players:players.map(({key,name,hero},i) => ({key,name,hero:heroIndex(hero),team:isTeam(game) ? i%2 : i,hits:0,points:0,chars:0})),
     deck, cells:Array(9).fill(null), turn:0, last:null, result:null,
   }
@@ -45,7 +50,7 @@ export function createDuel(game, players, lang, settings, start, id) {
       wins:Array(isTeam(game)?2:players.length).fill(0)})
     if (game==='flags') match.owners=Array(9).fill(null)
   }
-  return match
+  return attachMaterial(match,material)
 }
 export function targets(match, key) {
   const player = match.players.find(p=>p.key===key)
@@ -54,12 +59,15 @@ export function targets(match, key) {
   const indexes = game==='flags' ? cells.flatMap((owner,i)=>owner===null ? [i] : []) : [game==='blitz' ? turn : player.hits]
   return indexes.map(index => {
     if (match.article) {
-      const segments = articles.find(a=>a.id===match.article).segments
+      const segments = match.material?.article?.segments || articles.find(a=>a.id===match.article).segments
       const part = segments[index%segments.length]
       return {index,level:match.level,word:part[lang].toLowerCase(),meaning:lang==='en'?part.zh:''}
     }
     const offset = game==='flags' ? (match.level-1)*9 : 0
-    const word = duelWords[lang][deck[(offset+index)%deck.length]]
+    const position=deck[(offset+index)%deck.length]
+    const entry=match.material?.entries?.[position]
+    if(entry) return {index,level:match.level,word:entry.word,meaning:entry.meaning}
+    const word = duelWords[lang][position]
     return {index,word,level:match.level,meaning:lang==='en' ? meanings[word] : ''}
   })
 }

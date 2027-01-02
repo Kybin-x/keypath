@@ -31,12 +31,17 @@ async function loadWords() {
     if (rows?.length) {
       const visible = rows.filter(r => r.is_global !== false || r.owner_id === u.user?.id || (classTeacherId && r.owner_id === classTeacherId))
       if (visible.length) {
+        // 跨班联机可以单独选用全站词表，不能带入班级专属词条或释义。
+        const globalRows = visible.filter(r=>r.is_global !== false)
+        const enMap = { __proto__: null, ...EN_MEANINGS }
+        for (const r of globalRows) if (r.meaning?.trim()) enMap[normalize(r.word)] = r.meaning.trim()
+        bank.site = { en:globalRows.map(r=>r.word), enMap }
         bank.en = [...new Set(visible.map(r => r.word))]
         // 班级释义优先，缺少释义的词再查本地词典。
         for (const r of visible.sort((a,b) => Number(b.is_global) - Number(a.is_global))) {
           if (r.meaning?.trim()) bank.enMap[normalize(r.word)] = r.meaning.trim()
         }
-        await loadGlossary(bank.en.filter(w => !gloss(w, bank.enMap)))
+        await loadGlossary([...bank.en.filter(w => !gloss(w, bank.enMap)), ...bank.site.en.filter(w=>!gloss(w,enMap))])
         for (const w of bank.en) bank.enMap[w] = gloss(w, bank.enMap)
         // 动态目标只选有释义的词，普通练习仍保留全部词库。
         const translated = bank.en.filter(w => bank.enMap[w])

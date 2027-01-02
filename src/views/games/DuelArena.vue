@@ -1,5 +1,8 @@
 <script setup>
-import { computed, ref } from 'vue'
+import MaterialPicker from '../../components/MaterialPicker.vue'
+import { useUserStore } from '../../stores/user'
+import { duelMaterial,textAdventure } from '../../lib/materials'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { NButton, NRadioGroup, NRadioButton, useMessage } from 'naive-ui'
 import { games } from '../../data/games'
@@ -16,8 +19,13 @@ import DuelPlay from './DuelPlay.vue'
 const props = defineProps({ game:String, settings:Object })
 const game = props.game
 const info = games.find(g=>g.id===game)
-const net = useDuelRoom(game,props.settings)
-const { key, room, code, busy, host, error, issue, me } = net
+const user=useUserStore()
+const selection=ref(null)
+const preparing=ref(false)
+const resolveMaterial=(language,source)=>duelMaterial(game,language,selection.value,source,user.user?.id)
+const net = useDuelRoom(game,props.settings,resolveMaterial)
+const { key, room, code, host, error, issue, me } = net
+const busy=computed(()=>preparing.value||net.busy.value)
 const message = useMessage()
 const invite = ref(String(useRoute().query.room || '').toUpperCase())
 const name = ref(['蓝莓猫','闪电兔','星星狐','小海豹'][Math.floor(Math.random()*4)]+Math.floor(10+Math.random()*90))
@@ -35,9 +43,12 @@ const opponent = computed(()=>{
 const preview = computed(()=>[room.value?.players[0].hero ?? hero.value,room.value?.players[1]?.hero ?? opponent.value])
 const rounds = ref(3)
 const article = ref(game!=='flags' && useRoute().query.mode==='article' ? articles[0].id : '')
+watch([lang,article],()=>{selection.value=null},{flush:'sync'})
 const options = computed(()=>({rounds:rounds.value,article:article.value,scene:scene.value}))
 const config = computed(()=>room.value?.settings || {...props.settings,...options.value})
-const passage = computed(()=>articles.find(a=>a.id===config.value.article))
+const passage = computed(()=>config.value.article==='library'
+  ? room.value ? net.material.value?.article : selection.value?.kind==='text' && textAdventure(selection.value)
+  : articles.find(a=>a.id===config.value.article))
 const rules = computed(()=>{
   const {goal,rounds:n} = config.value
   const seconds = duelSeconds(config.value,!!solo.value && fight)
@@ -47,9 +58,17 @@ const rules = computed(()=>{
     tug:'领先 '+goal+(passage.value?' 句':' 词')+' 或到时领先赢一局',blitz:'集齐 '+goal+' 颗星或到时领先赢一局'}[game]
   return format+' · 每局 '+seconds+' 秒。'+rule+'。'+(n>1?'打满比胜场，并列算平局。':'')
 })
-function practice() {
-  solo.value = createDuel(game,[{key,hero:hero.value,name:name.value.trim() || '我'},{key:'bot',hero:opponent.value,name:'小键 · 电脑'}],
-    lang.value,config.value,net.now()+3000,String(Date.now()))
+async function launch(online){
+  if(busy.value)return
+  if(article.value==='library' && selection.value?.kind!=='text')return message.warning('请先选择文稿')
+  preparing.value=true
+  try {
+    const material=article.value && article.value!=='library' ? null : await resolveMaterial(lang.value)
+    if(online) return await net.connect(true,'',name.value,lang.value,hero.value,scene.value,{...options.value,material})
+    solo.value = createDuel(game,[{key,hero:hero.value,name:name.value.trim() || '我'},{key:'bot',hero:opponent.value,name:'小键 · 电脑'}],
+    lang.value,config.value,net.now()+3000,String(Date.now()),material)
+  }catch(e){message.error(e.message||'读取资料失败')}
+  finally{preparing.value=false}
 }
 function exit() {
   solo.value = null
@@ -78,7 +97,7 @@ async function copy(link) {
     </header>
 
     <DuelPlay v-if="round" :key="round.id" :round="round" :net="net" :bot-interval="solo ? settings.interval : 0"
-      :rules="rules" @again="solo ? practice() : net.rematch()" @exit="exit"/>
+      :rules="rules" @again="solo ? launch(false) : net.rematch()" @exit="exit"/>
     <div v-else class="split">
       <section class="brief">
 
@@ -90,7 +109,7 @@ async function copy(link) {
           <p v-if="passage" class="excerpt">
             <b>《{{ passage.title }}》 · 逐句挑战</b><br>
             {{ passage.paragraphs[0][room?.lang || lang] }}
-            <small v-if="(room?.lang || lang)==='en'">{{passage.paragraphs[0].zh}}</small>
+            <small v-if="(room?.lang || lang)==='en' && !passage.custom">{{passage.paragraphs[0].zh}}</small>
           </p>
           <template v-if="!room">
             <strong>开局场景 <small>· {{ scenes[scene].name }}</small></strong>
@@ -128,10 +147,14 @@ async function copy(link) {
         </div>
         <div class="row" v-if="game!=='flags'">练习内容
           <select v-model="article" :disabled="busy" aria-label="练习内容">
-            <option value="">随机词语</option>
+            <option value="">单词 / 短语 / 词语</option>
+            <option value="library">网站 / 教师 / 我的文稿</option>
             <option v-for="a in articles" :key="a.id" :value="a.id">文章 · {{a.title}}</option>
           </select>
         </div>
+        <MaterialPicker v-if="!article || article==='library'" v-model="selection" :disabled="busy" :lang="lang"
+          :kind="article?'text':'words'" :game="game" :placeholder="article?'请选择文稿':undefined"/>
+        <small v-if="selection?.mine">个人资料可直接陪练。联机时同学须先选用相同内容，房间不会发送原文。</small>
         <div class="row">{{fight?'局数 / 关数':'对战局数'}}
           <n-radio-group v-model:value="rounds" :disabled="busy" size="small">
             <n-radio-button v-if="!fight && game!=='flags'" :value="1">单局</n-radio-button>
@@ -141,14 +164,15 @@ async function copy(link) {
         </div>
         <small v-if="fight">单人 {{rounds}} 关 · 双人每局 {{duelSeconds(config)}} 秒</small>
         <div class="actions">
-          <n-button type="primary" :disabled="busy" @click="net.connect(true,'',name,lang,hero,scene,options)">创建房间</n-button>
-          <n-button :disabled="busy" @click="practice">{{fight?'单人闯关':'电脑陪练'}}</n-button>
+          <n-button type="primary" :disabled="busy" @click="launch(true)">创建房间</n-button>
+          <n-button :disabled="busy" @click="launch(false)">{{fight?'单人闯关':'电脑陪练'}}</n-button>
         </div>
         <small v-if="busy">正在连接房间…</small>
         <span v-if="error" role="alert">{{ error }}</span>
       </section>
       <section v-else class="panel">
         <div class="row"><strong>{{ host ? '邀请同学' : '等待开局' }}</strong><small>{{ room.lang==='zh' ? '中文' : '英文' }} · {{ room.players.length }} / {{ capacity(game) }} 人</small></div>
+        <small v-if="net.material.value">练习内容 · {{net.material.value.title}}</small>
         <div class="row ticket">
           <button title="复制房间码" @click="copy(false)">{{ code }}</button>
           <n-button size="small" @click="copy(true)">复制邀请链接</n-button>
