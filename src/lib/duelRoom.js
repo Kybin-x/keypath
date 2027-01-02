@@ -96,7 +96,7 @@ export function useDuelRoom(game, settings) {
     busy.value = false
   }
   function tick() {
-    if (busy.value && Date.now()-joined>11000) return leave('未找到房间，请检查房间码和网络')
+    if (busy.value && Date.now()-joined>11000) return leave('未找到房间，请双方刷新页面并核对房间码')
     if (host.value) {
       if (match.value) decide(match.value,now())
       publish()
@@ -117,7 +117,7 @@ export function useDuelRoom(game, settings) {
     clock = syncTime
     code.value = value
     joined = lastPacket = Date.now()
-    const ch = socket = supabase.channel('duel-v1-'+value,{config:{presence:{key},broadcast:{self:true,ack:true}}})
+    const ch = socket = supabase.channel('duel-v2-'+value,{config:{presence:{key},broadcast:{self:true,ack:true}}})
     heartbeat = setInterval(tick,1800)
     ch.on('presence',{event:'sync'},()=>{ if (ch===socket) sync() })
       .on('broadcast',{event:'snapshot'},({payload})=>{ if (ch===socket) receive(payload) })
@@ -155,8 +155,9 @@ export function useDuelRoom(game, settings) {
   }
   function expire() {
     if (host.value && match.value && !match.value.result) {
+      const level = match.value.level
       decide(match.value,now())
-      if (match.value.result) publish()
+      if (match.value.result || level!==match.value.level) publish()
     }
   }
   return { key,room,match,me,host,code,busy,error,issue,connect,leave,ready,start,now,expire,

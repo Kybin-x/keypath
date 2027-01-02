@@ -12,7 +12,7 @@ function answer(r,key='a',i=0) {
   return {id:r.id,key,hits,...targets(r,key)[i]}
 }
 function hit(r,key='a',i) {
-  expect(acceptMove(r,answer(r,key,i),200)).toBe(true)
+  expect(acceptMove(r,answer(r,key,i),r.boardStart || 200)).toBe(true)
 }
 it('识别房间，限制组队人数',()=>{
   expect(['T12345','B00001','F44444','X22222','T1234'].map(gameForCode)).toEqual(['tug','blitz','flags',null,null])
@@ -60,7 +60,9 @@ it('夺旗不能覆盖已占位置，队友可一起完成八种连线',()=>{
     hit(r,'a',i)
     expect(acceptMove(r,late,201)).toBe(false)
     for (const [j,key] of [[1,'b'],[2,'d']]) hit(r,key,targets(r,key).findIndex(t=>t.index===line[j]))
-    expect(r.result).toMatchObject({winner:0,line})
+    expect(r.history[0]).toMatchObject({winner:0,line})
+    expect(r.result).toBeNull()
+    expect(r.wins).toEqual([1,0])
   }
 })
 it('夺旗电脑先占中心，能挡线和优先取胜',()=>{
@@ -72,7 +74,7 @@ it('夺旗电脑先占中心，能挡线和优先取胜',()=>{
   expect(botTarget(r).index).toBe(5)
 })
 it('同时到时按比分判定，平局不强判胜负，结算不重复',()=>{
-  for (const id of ['tug','flags','blitz']) {
+  for (const id of ['tug','blitz']) {
     const r=game(id)
     hit(r);hit(r,'bot')
     decide(r,r.end+10)
@@ -109,4 +111,47 @@ it('夺旗提示按双方视角区分连线和封堵，同一格可取胜时优�
   cells[4]=null
   cells[8]=1
   expect(flagOpportunities(cells,0)[2]).toBe('连线')
+})
+
+it('夺旗换局换词与倒计时，拒绝上一局迟到的答案，两连胜仅结算一次',()=>{
+  const r=game('flags')
+  const words=targets(r,'a').map(t=>t.word)
+  const delayed=answer(r,'bot')
+  hit(r); hit(r); hit(r)
+  expect(r.level).toBe(2)
+  expect(r.cells.every(c=>c===null)).toBe(true)
+  expect(r.owners.every(c=>c===null)).toBe(true)
+  expect(targets(r,'a').every(t=>!words.includes(t.word))).toBe(true)
+  expect(acceptMove(r,answer(r),r.boardStart-1)).toBe(false)
+  expect(acceptMove(r,delayed,r.boardStart)).toBe(false)
+  expect(acceptMove(r,{...answer(r,'bot'),level:1},r.boardStart)).toBe(false)
+  hit(r); hit(r); hit(r)
+  expect(r.wins).toEqual([2,0])
+  expect(r.result).toMatchObject({winner:0,line:[0,1,2]})
+  expect(standings(r)).toEqual([6,0])
+  decide(r,r.end)
+  expect(r.history).toHaveLength(2)
+})
+it('夺旗按小局独立计旗，决胜局满格时以当局多数取胜',()=>{
+  const r=game('flags')
+  for(let i=0;i<3;i++)hit(r)
+  hit(r,'bot')
+  decide(r,r.end)
+  expect(r.wins).toEqual([1,1])
+  expect(r.result).toBeNull()
+  for(const side of [0,1,0,0,1,1,1,0,1])hit(r,side?'bot':'a')
+  expect(r.history[2]).toMatchObject({counts:[4,5],reason:'九格已满'})
+  expect(r.result.winner).toBe(1)
+  expect(standings(r)).toEqual([7,6])
+})
+it('三局超时同分可平局，倒计时不重复结算',()=>{
+  const r=game('flags')
+  for(let i=0;i<3;i++){
+    hit(r); hit(r,'bot')
+    const end=r.end
+    decide(r,end)
+    decide(r,end+50)
+    expect(r.history).toHaveLength(i+1)
+  }
+  expect(r.result.winner).toBeNull()
 })

@@ -30,6 +30,10 @@ export function createDuel(game, players, lang, settings, start, id) {
     deck, cells:Array(9).fill(null), turn:0, last:null, result:null,
   }
   if (game==='arcade') initArcade(match)
+  if (game==='flags') Object.assign(match,{
+    level:1, boardStart:start, boardMs:settings.seconds*1000,
+    wins:[0,0], history:[], owners:Array(9).fill(null),
+  })
   return match
 }
 export function targets(match, key) {
@@ -38,8 +42,9 @@ export function targets(match, key) {
   const {deck,game,lang,turn,cells} = match
   const indexes = game==='flags' ? cells.flatMap((owner,i)=>owner===null ? [i] : []) : [game==='blitz' ? turn : player.hits]
   return indexes.map(index => {
-    const word = duelWords[lang][deck[index%deck.length]]
-    return {index,word,meaning:lang==='en' ? meanings[word] : ''}
+    const offset = game==='flags' ? (match.level-1)*9 : 0
+    const word = duelWords[lang][deck[(offset+index)%deck.length]]
+    return {index,word,level:match.level,meaning:lang==='en' ? meanings[word] : ''}
   })
 }
 export function standings(match) {
@@ -47,24 +52,42 @@ export function standings(match) {
   for (const p of match.players) points[p.team]+=p.points
   return points
 }
+// 只在整场结束时写 result。个人累计分跨局保留，单局胜负仅看当前棋盘。
+function decideFlags(m, now) {
+  const line = lines.find(([a,b,c])=>m.cells[a]!==null && m.cells[a]===m.cells[b] && m.cells[a]===m.cells[c])
+  const full = !m.cells.includes(null)
+  if (!line && !full && now<m.end) return
+  const counts = [0,1].map(side=>m.cells.filter(c=>c===side).length)
+  const winner = line ? m.cells[line[0]] : counts[0]===counts[1] ? null : Number(counts[1]>counts[0])
+  const reason = line ? '三旗连线' : full ? '九格已满' : '时间到'
+  if (winner!==null) m.wins[winner]++
+  const elapsedMs = Math.min(now,m.end)-m.boardStart
+  m.history.push({winner,counts,reason,line,elapsedMs})
+  const [blue,orange] = m.wins
+  if (blue===2 || orange===2 || m.level===3) {
+    m.result = {winner:blue===orange ? null : Number(orange>blue),line,
+      reason:'总比分 '+blue+' 比 '+orange,at:Math.min(now,m.end)}
+    return
+  }
+  m.level++
+  m.boardStart = now+2600
+  m.end = m.boardStart+m.boardMs
+  m.cells = Array(9).fill(null)
+  m.owners = Array(9).fill(null)
+  m.last = null
+}
+
 export function decide(match, now) {
   if (match.result) return
   if (match.game==='arcade') {
     if (now>=match.end) timeOut(match)
     return
   }
+  if (match.game==='flags') return decideFlags(match,now)
   const totals = standings(match)
   const high = Math.max(...totals)
   const leaders = totals.flatMap((n,i) => n===high ? [i] : [])
   let reason = ''
-  if (match.game==='flags') {
-    const line = lines.find(([a,b,c])=>match.cells[a]!==null && match.cells[a]===match.cells[b] && match.cells[a]===match.cells[c])
-    if (line) {
-      match.result = {winner:match.cells[line[0]],line,reason:'三旗连线',at:now}
-      return
-    }
-    if (match.turn===9) reason='九格已满'
-  }
   if (match.game==='tug' && Math.abs(totals[0]-totals[1])>=match.goal) reason='拉过终点'
   if (match.game==='blitz' && high>=match.goal) reason='集齐星星'
   if (!reason && now<match.end) return
@@ -74,6 +97,7 @@ export function decide(match, now) {
 // 只有房主结算。抢星按题号、夺旗按格子、拔河按个人进度判重。
 export function acceptMove(match, move, now) {
   if (!match || match.result || move?.id!==match.id || now<match.start || now>=match.end) return false
+  if (match.game==='flags' && (now<match.boardStart || move.level!==match.level)) return false
   const player = match.players.find(p=>p.key===move.key)
   if (!player || player.hits!==move.hits) return false
   const target = targets(match,move.key).find(t=>t.index===move.index && t.word===move.word)
@@ -87,7 +111,10 @@ export function acceptMove(match, move, now) {
     return true
   }
   player.points+=value
-  if (match.game==='flags') match.cells[target.index]=player.team
+  if (match.game==='flags') {
+    match.cells[target.index]=player.team
+    match.owners[target.index]=player.key
+  }
   match.last = {key:player.key,value,index:target.index}
   decide(match,now)
   return true

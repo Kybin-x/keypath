@@ -1,9 +1,9 @@
 // 游戏大厅和排行榜使用同一套标识，旧记录保持可用。
 export const games = [
-  { id: 'arcade', icon: '🥊', name: '萌宠擂台', skill: '同学 PK', desc: '选择英雄与场景，打字蓄力放大招。单人连闯三关，或与同学一决高下。', color: '#7047d9', fresh: true },
-  { id: 'tug', icon: '🪢', name: '萌宠拔河', skill: '同学 PK', desc: '每打对一个词就拉一把，和队友一起把彩带拉过终点。', color: '#1675c2', fresh: true },
-  { id: 'blitz', icon: '⚡', name: '闪电抢星', skill: '同学 PK', desc: '全场抢答同一个词，抢到金星得双倍，最快集齐星星获胜。', color: '#7546d5', fresh: true },
-  { id: 'flags', icon: '🚩', name: '九宫夺旗', skill: '同学 PK', desc: '打出格子里的词插旗，横、竖或斜向三旗连线就赢。', color: '#00866d', fresh: true },
+  { id: 'arcade', cover: '/art/arcade.webp?v=team6', icon: '🥊', name: '萌宠擂台', skill: '同学 PK', desc: '六位萌宠各有绝招，每打对四个词释放一次。单人连闯三关，或与同学一决高下。', color: '#7047d9', fresh: true },
+  { id: 'tug', cover: '/art/tug.webp?v=team6', icon: '🪢', name: '萌宠拔河', skill: '同学 PK', desc: '每打对一个词就拉一把，和队友一起把彩带拉过终点。', color: '#1675c2', fresh: true },
+  { id: 'blitz', cover: '/art/blitz.webp?v=team6', icon: '⚡', name: '闪电抢星', skill: '同学 PK', desc: '全场抢答同一个词，抢到金星得双倍，最快集齐星星获胜。', color: '#7546d5', fresh: true },
+  { id: 'flags', cover: '/art/flags.webp?v=team6', icon: '🚩', name: '九宫夺旗', skill: '同学 PK', desc: '三局两胜，每局换词换场景。打对词语插旗，横竖斜三旗连线赢一局。', color: '#00866d', fresh: true },
   { id: 'reef', icon: '🐚', name: '深海寻珠', skill: '词语', desc: '看中文拼英文，驾驶潜艇收集珍珠。', color: '#007c99' },
   { id: 'garden', icon: '🌷', name: '萤火花园', skill: '词语', desc: '用中英文词语点亮花田，连续拼对收获更多萤火。', color: '#078469' },
   { id: 'orbit', icon: '🌌', name: '星图记忆', skill: '键位', desc: '记住星星闪烁的顺序，用键盘连出星座。', color: '#7951cf' },

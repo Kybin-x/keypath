@@ -93,7 +93,7 @@ const entries = computed(() => [
     </div>
     <div class="links features">
       <router-link v-for="g in games.filter(g => g.fresh)" :key="g.id" :to="'/games/' + g.id">
-        <div class="cover"><img :src="`/art/${g.id}.webp`" alt=""/></div>
+        <div class="cover"><img :src="g.cover || `/art/${g.id}.webp`" alt=""/></div>
         <div class="feature">
           <div><b>{{ g.name }}</b><small>{{ g.desc }}</small></div>
           <SiteIcon name="arrow" :size="18" />

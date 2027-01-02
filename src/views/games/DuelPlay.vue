@@ -7,12 +7,15 @@ import { playFx } from '../../lib/sound'
 import { confetti } from '../../lib/confetti'
 import WorldLayer from './WorldLayer.vue'
 import { fighters, botDelay, scenes, sceneIndex } from '../../lib/arcade'
+import ArenaHero from './ArenaHero.vue'
 import DuelScene from './DuelScene.vue'
 
 const props = defineProps({round:Object,net:Object,botInterval:Number,rules:String})
 defineEmits(['again','exit'])
 const { net, botInterval } = props
-const { game, lang, start, end } = props.round
+const { game, lang, start } = props.round
+const boardStart = computed(()=>props.round.boardStart ?? start)
+const flags = game==='flags'
 const fight = game==='arcade'
 const level = computed(()=>props.round.level || 1)
 // 保留上一关击败动画，答下一题时立即结束。输入框和计时一直运行。
@@ -20,11 +23,20 @@ const departing = ref(false)
 let sceneTimer
 const displayLevel = computed(()=>level.value-Number(departing.value))
 const place = computed(()=>sceneIndex(game,displayLevel.value,props.round.scene))
-const heroes = computed(()=>fight ? props.round.players.map(p=>departing.value && p.team===1 ? props.round.last.targetHero : p.hero) : [0,1])
-const effect = computed(()=>last.value && {...props.round.last,side:last.value.team%2})
+// 多人时保留自己的站位，另一侧展示刚得分的对手，所有人都在计分栏显示。
+const heroes = computed(()=>{
+  const players = props.round.players
+  if (fight) return players.map(p=>departing.value && p.team===1 ? props.round.last.targetHero : p.hero)
+  const me = player.value
+  const other = last.value && last.value.team!==me.team ? last.value : players.find(p=>p.team!==me.team)
+  return game==='tug' && me.team===1 ? [other.hero,me.hero] : [me.hero,other.hero]
+})
+const effect = computed(()=>last.value && {...props.round.last,
+  side:game==='blitz' ? Number(last.value!==player.value) : last.value.team})
 const delay = ()=> botInterval*1000*(fight ? botDelay(level.value) : 1)
 const { score, status, begin, finish } = useGameRound(game)
 const player = computed(()=>props.round.players.find(p=>p.key===net.key))
+const activeFlags = computed(()=>[0,1].map(side=>props.round.cells.filter(c=>c===side).length))
 const words = computed(()=>targets(props.round,net.key))
 const tiles = computed(()=>Object.fromEntries(words.value.map(t=>[t.index,t])))
 const hints = computed(()=>flagOpportunities(props.round.cells,player.value.team))
@@ -39,9 +51,12 @@ const victor = computed(()=>{
 })
 const won = computed(()=>result.value?.winner===player.value.team)
 const last = computed(()=>props.round.players.find(p=>p.key===props.round.last?.key))
+const history = computed(()=>props.round.history || [])
+const previous = computed(()=>history.value.at(-1))
+const owners = computed(()=>props.round.owners?.map(key=>props.round.players.find(p=>p.key===key)))
 const now = ref(net.now())
-const countdown = computed(()=>Math.min(3,Math.max(0,Math.ceil((start-now.value)/1000))))
-const seconds = computed(()=>Math.max(0,Math.ceil((end-Math.max(start,now.value))/1000)))
+const countdown = computed(()=>Math.min(3,Math.max(0,Math.ceil((boardStart.value-now.value)/1000))))
+const seconds = computed(()=>Math.max(0,Math.ceil((props.round.end-Math.max(boardStart.value,now.value))/1000)))
 const playing = computed(()=>!countdown.value && seconds.value>0 && !result.value)
 const input = ref(null)
 const prefix = ref('')
@@ -52,10 +67,10 @@ let composing = false, stale = false, pendingTimer, hintTimer
 
 function tick() {
   now.value = net.now()
-  if (now.value>=end) {
+  if (now.value>=props.round.end) {
     if (botInterval) decide(props.round,now.value)
     else net.expire()
-  } else if (botInterval && now.value>=botAt) {
+  } else if (botInterval && now.value>=boardStart.value && now.value>=botAt) {
     const bot = props.round.players[1]
     const target = botTarget(props.round)
     if (target) acceptMove(props.round,{id:props.round.id,key:bot.key,hits:bot.hits,...target},now.value)
@@ -95,7 +110,7 @@ function type(e) {
   }
   clearEntry()
   hint.value = ''
-  const move = {id:props.round.id,key:net.key,hits:player.value.hits,index:target.index,word:value}
+  const move = {id:props.round.id,key:net.key,hits:player.value.hits,level:target.level,index:target.index,word:value}
   if (botInterval) acceptMove(props.round,move,net.now())
   else {
     pending.value = target
@@ -117,6 +132,14 @@ watch(playing,async active=>{
   }
 },{immediate:true})
 watch(level,()=>{
+  if (flags) {
+    clearEntry()
+    hint.value = ''
+    botAt = boardStart.value+delay()
+    if (previous.value?.winner===player.value.team) playFx('win')
+    else playFx('tick')
+    return
+  }
   if (props.round.last?.ko) {
     departing.value = true
     sceneTimer = setTimeout(()=>{ departing.value=false },520)
@@ -149,7 +172,9 @@ watch(()=>!!result.value,done=>{
   if (!done) return
   clearInterval(timer)
   const p = player.value
-  const durationSec = Math.max(1,Math.round((result.value.at-start)/1000))
+  // 换场倒计时禁用输入，只统计各局实际可答题的时长。
+  const elapsed = flags ? history.value.reduce((ms,board)=>ms+board.elapsedMs,0) : result.value.at-start
+  const durationSec = Math.max(1,Math.round(elapsed/1000))
   const cpm = Math.round(p.chars*60/durationSec)
   score.value = p.points*10
   finish(lang,{durationSec,cpm,wpm:lang==='en' ? Math.round(cpm/5) : 0,errors:mistakes,
@@ -179,11 +204,15 @@ onBeforeUnmount(()=>{
         <strong :class="{urgent:seconds<=10}">{{seconds}}s</strong>
       </div>
       <div v-else class="bar">
-        <b v-if="isTeam(game)" class="blue">蓝队 {{ totals[0] }}</b>
+        <b v-if="isTeam(game)" class="blue">蓝队 {{ flags ? round.wins[0]+' 胜' : totals[0] }}</b>
         <b v-else class="purple">{{ starValue(round.turn)===2 && !result ? '双倍星 ★ ×2' : '闪电抢星' }}</b>
         <strong :class="{urgent:seconds<=10}">{{ seconds }} s</strong>
-        <b v-if="isTeam(game)" class="orange">{{ totals[1] }} 橙队</b>
+        <b v-if="isTeam(game)" class="orange">{{ flags ? round.wins[1]+' 胜' : totals[1] }} 橙队</b>
         <b v-else class="purple">目标 {{ round.goal }} ★</b>
+      </div>
+      <div v-if="flags" class="series">
+        <span>第 {{ level }} / 3 局 · {{ scenes[place].name }}</span>
+        <span>本局 {{activeFlags[0]}} ∶ {{activeFlags[1]}} 旗 · 三局两胜</span>
       </div>
       <div class="stage" @click="input?.focus()">
         <div v-if="game==='flags'" class="board">
@@ -191,13 +220,13 @@ onBeforeUnmount(()=>{
           <div v-for="(owner,i) in round.cells" :key="i" class="tile"
             :class="[{line:result?.line?.includes(i)},owner===null ? '' : owner ? 'orange':'blue']">
             <span v-if="owner!==null" class="claimed">
-              <svg viewBox="0 0 52 54" aria-hidden="true">
-                <ellipse cx="23" cy="49" rx="18" ry="4" fill="#18276652"/>
-                <path d="M12 48V6" stroke="#ffe197" stroke-width="5" stroke-linecap="round"/>
-                <path d="M13 7Q23 0 34 7T50 6L45 18L50 31Q41 37 31 31T13 31Z" fill="white"/>
-                <path d="M28 10L31 16L38 17L33 22L34 28L28 25L22 28L23 22L18 17L25 16Z" fill="currentColor"/>
+              <ArenaHero :hero="owners[i].hero" :rank="level" still/>
+              <svg class="pennant" viewBox="0 0 32 38" aria-hidden="true">
+                <path d="M4 35V3" stroke="#ffe784" stroke-width="4" stroke-linecap="round"/>
+                <path d="M6 4Q12 0 21 5L31 5L26 13L31 22Q21 24 15 20L6 20Z" fill="#fff"/>
+                <path d="M16 7L18 11L23 12L19 15L20 19L16 16L12 19L13 15L9 12L14 11Z" fill="#ffb625"/>
               </svg>
-              {{ teamName(owner) }}
+              <small>{{ owners[i].key===net.key ? '我' : owners[i].name }} · {{ teamName(owner) }}</small>
             </span>
             <template v-else-if="!result && !countdown">
               <span v-if="hints[i]" :class="['strategy',{block:hints[i]==='封堵'}]">{{hints[i]}}</span>
@@ -226,7 +255,10 @@ onBeforeUnmount(()=>{
           <strong>{{result.winner===null?'平局':won ? (round.campaign?'通关':'胜利'):'惜败'}}</strong>
           <span>{{player.hits}} 次命中</span>
         </div>
-        <div v-if="countdown" class="count">{{ countdown }}</div>
+        <div v-if="countdown" class="count">
+          <span v-if="flags && previous" role="status">上局{{ previous.winner===null ? '平局' : teamName(previous.winner)+'获胜' }} · {{previous.reason}}<br>第 {{level}} 局即将开始</span>
+          {{ countdown }}
+        </div>
       </div>
       <div v-if="result" :class="['summary',result.winner==null?'draw':won?'win':'lose']">
         <h2>{{ result.winner===null ? '平局' : won ? '胜利！' : '惜败，再接再厉' }}</h2>
@@ -254,7 +286,9 @@ onBeforeUnmount(()=>{
         <div class="notice" aria-live="polite">
           <span v-if="hint">{{ hint }}</span>
           <template v-else-if="pending">等待判定…</template>
+          <template v-else-if="fight && player.bonus">已蓄雷 · 下一击额外造成 {{player.bonus}} 点伤害</template>
           <template v-else-if="fight && player.charge===3">下一词释放大招 · {{ fighters[player.hero].skill }}</template>
+          <template v-else-if="flags && !last">输入任意一格的词，横、竖或斜向连成三格</template>
           <template v-else-if="fight && last">{{last.name}} · {{round.last.title}} · 造成 {{round.last.damage}} 点伤害</template>
           <template v-else-if="last">{{ last.name }} {{ {flags:'插旗',tug:'拉绳',blitz:'摘星'}[game] }} +{{ round.last.value }}</template>
           <template v-else>{{ lang==='en' ? '英文模式 · 请切换到英文输入法' : '中文模式 · 请使用中文输入法' }}</template>
@@ -263,10 +297,17 @@ onBeforeUnmount(()=>{
     </section>
     <section class="side">
       <h3>{{round.campaign ? '擂台闯关' : botInterval ? '电脑陪练' : '房间 '+net.code.value }}</h3>
-      <p>{{ rules }}</p>
+      <p>{{ scenes[place].name }} · {{ rules }}</p>
+      <div v-if="flags" class="rounds">
+        <div v-for="(board,i) in history" :key="i" class="series">
+          <span>第 {{i+1}} 局 · {{ board.reason }}</span>
+          <b :class="board.winner===null?'purple':board.winner?'orange':'blue'">{{board.winner===null?'平局':teamName(board.winner)+'胜'}} {{board.counts.join(' ∶ ')}}</b>
+        </div>
+      </div>
       <div v-for="p in ranking" :key="p.key" class="rank" :class="{me:p.key===net.key}">
+        <ArenaHero v-if="!fight" class="avatar" :hero="p.hero" :rank="level" still/>
         <b v-if="isTeam(game)" :class="p.team ? 'orange':'blue'">{{ teamName(p.team) }}</b>
-        <span>{{ p.name }}{{ p.key===net.key ? '（我）' : '' }}</span>
+        <span>{{ p.name }}{{ p.key===net.key ? '（我）' : '' }}<small v-if="!fight">{{fighters[p.hero].name}}</small></span>
         <div v-if="game==='blitz'" class="meter"><i :style="{width:Math.min(100,p.points*100/round.goal)+'%'}"></i></div>
         <strong v-if="fight">{{p.points*10}} 分</strong>
         <strong v-else>{{ p.points }} {{ {tug:'词',blitz:'★',flags:'旗'}[game] }}</strong>
@@ -279,7 +320,7 @@ onBeforeUnmount(()=>{
         <p>每 4 词放一次大招。普攻 10 分，大招 20 分，绝杀另加 30 分。</p>
       </template>
       <p v-else>每{{ {tug:'答对一词',blitz:'获得一颗星',flags:'插一面旗'}[game] }}得 10 分。</p>
-      <div v-if="game==='flags'" class="tip">先抢中心，再抢对角。看到「连线」可直接取胜，看到「封堵」要小心对方抢先。</div>
+      <div v-if="game==='flags'" class="tip">先抢中心，再抢对角。看到「连线」可拿下本局，看到「封堵」要小心对方抢先。</div>
       <div v-else-if="game==='tug'" class="tip">盯住红色绸带，把它拉到己方终点线。每位队员可以按自己的速度打字。</div>
       <div v-else-if="game==='blitz'" class="tip">抢答相同的词，第 4、8、12 等题得双倍星。题目切换后直接输入新词。</div>
       <div v-if="round.campaign" class="route">
@@ -325,8 +366,16 @@ b {padding:4px 12px;border-radius:10px}
 .tile.blue {background:linear-gradient(#33cfff,#2357ed);color:#255cf5}
 .tile.line {outline:3px solid #ffd66b;box-shadow:0 0 22px #ffb632}
 .claimed {display:grid;justify-items:center;color:white;font-size:14px}
-.claimed svg {width:clamp(30px,5cqw,50px);color:#fb7a22}
-.blue .claimed svg {color:#305cfd}
+.claimed .hero {height:clamp(43px,6cqw,64px)}
+.pennant {position:absolute;right:5%;top:7%;width:clamp(16px,2.4cqw,26px);filter:drop-shadow(0 2px 2px #1e21403b)}
+.claimed small {color:white;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;max-width:100%;font-size:12px}
+.claimed {grid-template-columns:minmax(0,1fr);min-width:0}
+.rank .avatar {width:36px;flex:none}
+.rank small {display:block;font-weight:400;font-size:12px}
+.series {display:flex;gap:4px;flex-wrap:wrap;justify-content:space-between;align-items:center;font-weight:700;font-size:14px;color:var(--kp-muted);margin-bottom:8px}
+.series b {font-size:12px}
+.count span {font-size:18px;line-height:1.6}
+.stage .count {align-content:center}
 .tile em {color:#7affd0}
 .tip,.skill {border-radius:12px;margin:14px 0;padding:14px;font-size:14px;background:var(--kp-subtle)}
 .skill small {display:block;margin-top:4px}

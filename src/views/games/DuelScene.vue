@@ -89,7 +89,23 @@ const star = 'M-9-76Q0-93 9-76L29-40L73-33Q91-30 77-16L46 14L53 57Q56 76 38 67L0
     </g>
     <g v-if="last && pulse" :key="'effect'+pulse">
       <g v-if="fight" :transform="last.side ? 'translate(900 0) scale(-1 1)' : ''">
-        <g class="shot" :class="{super:last.special||last.ko}" :style="{color:beam}">
+        <g v-if="last.hero>=3 && (last.special || last.thunder || last.ko)" :style="{color:beam}" class="shot signature">
+          <g v-if="last.hero===3" fill="currentColor" stroke="#fff4ff" stroke-width="4">
+            <path v-for="i in 3" :key="i" :transform="'translate('+(235+i*110)+' 275) scale('+(0.42+i*.21)+')'"
+              d="M-20-109C44-78 34 65-38 110C105 86 112-76-20-109Z"/>
+            <path v-for="i in 9" :key="i" :transform="'translate('+(275+i*40)+' '+(i%2?225:332)+')'" d="M0-12L4-3L12 0L4 3L0 12L-4 3L-12 0L-4-3Z"/>
+          </g>
+          <g v-else-if="last.hero===4" stroke-linejoin="round">
+            <path d="M270 284L410 215L387 264L533 208L508 268L691 247L452 333L485 277L328 348L365 287Z" fill="currentColor" stroke="#fff" stroke-width="5"/>
+            <path v-if="last.special" d="M717 35L574 174L646 163L590 290L763 119L686 136Z" fill="#fff" stroke="#ffca27" stroke-width="8"/>
+          </g>
+          <g v-else v-for="i in (last.chase ? 5 : 3)" :key="i"
+             :transform="'translate('+(635-i*23)+' '+(273+(i%2?1:-1)*(i-1)*30)+') rotate('+((i%2?-1:1)*(i-1)*5)+')'">
+            <path d="M0-18L-270 1L0 18Z" fill="currentColor"/>
+            <path :d="star" transform="scale(.43)" stroke="#fff" stroke-width="8" fill="#ffe069"/>
+          </g>
+        </g>
+        <g v-else class="shot" :class="{super:last.special||last.ko}" :style="{color:beam}">
           <g v-if="last.hero===1 && (last.special || last.ko)">
             <path fill="#ff4822" d="M268 265Q355 267 412 244L397 257Q470 229 554 244L529 230Q615 226 664 282Q643 331 509 340L535 322Q460 332 350 303L391 304Z"/>
             <path fill="#ffdf4d" d="M325 269L467 255L449 264Q529 230 635 282Q594 310 508 316L524 305L385 297Z"/>
@@ -101,7 +117,7 @@ const star = 'M-9-76Q0-93 9-76L29-40L73-33Q91-30 77-16L46 14L53 57Q56 76 38 67L0
           </g>
         </g>
       </g>
-      <g v-if="fight && last.special && last.hero!==1 && !last.ko" :transform="'translate('+(last.side?691:209)+' 250)'">
+      <g v-if="fight && last.special && (last.hero===0 || last.hero===2)" :transform="'translate('+(last.side?691:209)+' 250)'">
         <g class="aegis" :stroke="beam" stroke-width="7" fill="none">
           <path v-if="last.hero===0" d="M0-151L132-91V5Q132 94 0 146Q-132 94-132 5V-91Z"/>
           <path v-else v-for="i in 6" :key="i" :transform="'rotate('+(i*60)+') translate(0 -108)'" d="M-14 0H14M0-14V14"/>
@@ -111,11 +127,11 @@ const star = 'M-9-76Q0-93 9-76L29-40L73-33Q91-30 77-16L46 14L53 57Q56 76 38 67L0
         <g class="burst">
           <path v-for="j in 14" :key="j" :transform="'rotate('+j*25.7+')'" d="M-6-69L0-148L6-82Z" :fill="j%2 ? '#fff' : '#ffdc47'"/>
         </g>
-        <text class="hit" y="-50" text-anchor="middle" font-weight="1000" stroke-width="10" stroke="#30134b" paint-order="stroke" fill="#ffe876" font-size="57">{{ fight ? '−'+last.damage : '+'+last.value }}</text>
+        <text class="hit" :y="fight ? 76 : -50" text-anchor="middle" font-weight="1000" stroke-width="10" stroke="#30134b" paint-order="stroke" fill="#ffe876" font-size="57">{{ fight ? '−'+last.damage : '+'+last.value }}</text>
       </g>
     </g>
     <g v-if="fight && last" :key="pulse+'title'" class="call">
-      <text x="450" y="163" text-anchor="middle" fill="#fff5bb" font-size="47" font-style="italic" font-weight="1000" stroke="#361947" paint-order="stroke" stroke-width="11">{{ last.title }}</text>
+      <text x="450" y="163" text-anchor="middle" fill="#fff5bb" font-size="47" font-style="italic" font-weight="1000" stroke="#361947" paint-order="stroke" stroke-width="11">{{ last.ko && last.special ? fighters[last.hero].skill+' · 绝杀' : last.title }}</text>
     </g>
   </svg>
 </div>
@@ -135,7 +151,8 @@ const star = 'M-9-76Q0-93 9-76L29-40L73-33Q91-30 77-16L46 14L53 57Q56 76 38 67L0
 .dash {animation:dash .4s ease-out}
 .strike {animation:strike .28s .13s ease-out}
 .shot {animation:blast .43s ease-out}
-.super {animation-duration:.68s}
+.super,.signature {animation-duration:.68s}
+.signature {animation-name:launch}
 .burst {animation:burst .42s .12s ease-out}
 .hit,.call,.aegis {animation:hit .68s ease-out}
 }
@@ -143,6 +160,7 @@ const star = 'M-9-76Q0-93 9-76L29-40L73-33Q91-30 77-16L46 14L53 57Q56 76 38 67L0
 @keyframes dash {35% {translate:24px -5px;rotate:6deg}}
 @keyframes strike {40% {translate:-14px 4px;rotate:-6deg}}
 @keyframes orbit {to {stroke-dashoffset:-340}}
+@keyframes launch {0% {transform:translateX(-180px) scale(.25);opacity:0}35%,66% {transform:translateX(0);opacity:1}100% {transform:translateX(50px);opacity:0}}
 @keyframes blast {0% {transform:scaleX(.05);opacity:0}30%,60% {opacity:1;transform:scaleX(1)}100% {opacity:0;transform:scaleX(1.2)}}
 @keyframes burst {0% {opacity:1;scale:.25}100% {opacity:0;scale:1.15}}
 @keyframes hit {0% {opacity:0;translate:0 6px}20%,68% {opacity:1}100% {opacity:0;translate:0 -57px}}

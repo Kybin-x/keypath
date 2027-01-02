@@ -48,7 +48,7 @@ onMounted(async () => {
     <div class="catalog">
       <router-link v-for="g in visible" :key="g.id" :to="'/games/' + g.id" :style="{ '--ink': g.color }">
         <n-card class="game-card" content-style="padding:0; display:flex; flex-direction:column" hoverable>
-          <div class="art"><img :src="`/art/${g.id}.webp`" alt="" />
+          <div class="art"><img :src="g.cover || `/art/${g.id}.webp`" alt="" />
             <span class="badge">{{ g.skill }}</span>
             <strong v-if="g.fresh">新游戏</strong>
           </div>

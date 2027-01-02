@@ -76,3 +76,37 @@ it('传统游戏相邻关卡显示不同场景',()=>{
     for(let i=1;i<16;i++) expect(classicWorld(game,i).name).not.toBe(classicWorld(game,i+1).name)
   }
 })
+
+it('月影兔大招无视护盾，下一次普攻仍需消耗护盾',()=>{
+  const r=setup(3)
+  hit(r,0,3)
+  r.players[1].shield=6
+  hit(r)
+  expect(r.last).toMatchObject({title:'弦月穿盾',damage:26})
+  expect(r.players[1].shield).toBe(6)
+  hit(r)
+  expect(r.last.damage).toBe(4)
+})
+it('雷霆虎只强化下一击，过关后清空蓄雷',()=>{
+  const r=setup(4)
+  hit(r,0,4)
+  expect(r.last.damage).toBe(20)
+  hit(r)
+  expect(r.last).toMatchObject({damage:18,thunder:true})
+  hit(r)
+  expect(r.last.damage).toBe(10)
+  const solo=setup(4,true)
+  solo.players[1].hp=50
+  hit(solo,0,4)
+  expect(solo.level).toBe(2)
+  expect(solo.players[0].bonus).toBe(0)
+})
+it('星羽松鼠在命中前判定半血并触发追击',()=>{
+  for(const [hp,damage] of [[51,24],[50,32]]){
+    const r=setup(5)
+    hit(r,0,3)
+    r.players[1].hp=hp
+    hit(r)
+    expect(r.last.damage).toBe(damage)
+  }
+})

@@ -3,6 +3,9 @@ export const fighters = [
   { name:'霜翼猫', color:'#3dd9ff', skill:'冰晶护盾', desc:'22 点伤害，获得 6 点护盾', damage:22 },
   { name:'赤焰狐', color:'#ff8946', skill:'烈焰连击', desc:'集中爆发，造成 28 点伤害', damage:28 },
   { name:'青竹熊', color:'#59e6b5', skill:'竹风回春', desc:'18 点伤害，回复 10 点体力', damage:18 },
+  { name:'月影兔', color:'#cf92ff', skill:'弦月穿盾', desc:'26 点伤害，无视对方护盾', damage:26 },
+  { name:'雷霆虎', color:'#ffdd40', skill:'蓄雷重击', desc:'20 点伤害，下一次普攻额外造成 8 点伤害', damage:20 },
+  { name:'星羽松鼠', color:'#ff74b2', skill:'流星追击', desc:'24 点伤害，对手体力不超过一半时追加 8 点', damage:24 },
 ]
 export const scenes = [
   { name:'星云之巅', art:'galaxy', glow:'#be8cff' },
@@ -23,6 +26,7 @@ function prepareFighters(r) {
     p.maxHp = r.campaign && p===right ? 32+20*r.level : 100
     p.hp = p.maxHp
     p.shield = 0
+    p.bonus = 0
     p.charge = 0
   }
 }
@@ -36,8 +40,11 @@ export function strike(r, p, now) {
   const hero = fighters[p.hero]
   p.charge = (p.charge+1)%4
   const special = p.charge===0
-  const hit = special ? hero.damage : 10
-  const absorbed = Math.min(hit,target.shield)
+  const chase = special && p.hero===5 && target.hp*2<=target.maxHp
+  const thunder = p.bonus>0
+  const hit = special ? hero.damage+(chase ? 8 : 0) : 10+p.bonus
+  p.bonus = special && p.hero===4 ? 8 : 0
+  const absorbed = special && p.hero===3 ? 0 : Math.min(hit,target.shield)
   const damage = Math.min(hit-absorbed,target.hp)
   target.shield -= absorbed
   target.hp -= damage
@@ -46,8 +53,8 @@ export function strike(r, p, now) {
   const ko = !target.hp
   const value = 1 + Number(special) + (ko ? 3 : 0)
   p.points += value
-  r.last = {targetHero:target.hero,key:p.key,side:p.team,hero:p.hero,special,ko,damage,value,
-    title:ko ? '绝杀' : special ? hero.skill : '普攻'}
+  r.last = {targetHero:target.hero,key:p.key,side:p.team,hero:p.hero,special,ko,damage,value,chase,thunder,
+    title:ko ? '绝杀' : special ? hero.skill : thunder ? '雷电追加' : '普攻'}
   if (!ko) return
   if (r.campaign && p.team===0 && r.level<3) {
     r.level++

@@ -82,3 +82,32 @@ it('电脑抢答后切换题目，玩家零分不写入游戏榜',async()=>{
   expect(wrapper.text()).toContain('惜败')
   expect(save).not.toHaveBeenCalled()
 })
+
+it('夺旗换局清空输入，累计两局得分，最终重复快照只保存一次',async()=>{
+  open('flags')
+  await vi.advanceTimersByTimeAsync(1100)
+  const input = wrapper.get('input')
+  for(let level=1; level<=2; level++){
+    for(let i=0; i<3; i++){
+      await input.setValue(targets(round,'a')[0].word)
+      const move=net.submit.mock.calls.at(-1)[0]
+      expect(move.level).toBe(level)
+      expect(acceptMove(round,move,Date.now())).toBe(true)
+      await update()
+    }
+    if(level===1){
+      expect(save).not.toHaveBeenCalled()
+      expect(input.element.disabled).toBe(true)
+      expect(wrapper.text()).toContain('上局蓝队获胜')
+      await vi.advanceTimersByTimeAsync(2700)
+      expect(input.element.disabled).toBe(false)
+      expect(input.element.value).toBe('')
+    }
+  }
+  await update()
+  await flushPromises()
+  expect(save).toHaveBeenCalledTimes(1)
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({
+    game:'flags',result:expect.objectContaining({score:60,durationSec:1}),
+  }))
+})

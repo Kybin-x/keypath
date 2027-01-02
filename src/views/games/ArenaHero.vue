@@ -35,7 +35,30 @@ const skins = [
     tailBox: { x: -117, y: 16, width: 78, height: 78 },
     fur: ['#575059', '#282529', '#17151a'], jewel: ['#008463', '#afff9c'],
   },
+  {
+    src: '/art/rabbit.webp',
+    face: '48 10 594 697', body: '645 115 592 540',
+    tail: '63 760 499 481', paw: '627 789 588 335',
+    tailBox: { x: -112, y: 18, width: 75, height: 72 },
+    fur: ['#e4c3ff','#b986dc','#813ea1'], jewel: ['#922fe2','#eddcff'],
+    faceBox: { x: -97, y: -185, width: 196, height: 222 },
+  },
+  {
+    src: '/art/tiger.webp',
+    face: '12 20 631 598', body: '643 87 590 526',
+    tail: '24 626 602 610', paw: '639 731 566 334',
+    tailBox: { x: -156, y: -29, width: 133, height: 135 },
+    fur: ['#ffe963','#ffac12','#a95014'], jewel: ['#c86a08','#fffada'],
+  },
+  {
+    src: '/art/squirrel.webp',
+    face: '64 31 580 582', body: '643 100 585 505',
+    tail: '27 622 588 615', paw: '648 738 568 332',
+    tailBox: { x: -165, y: -46, width: 143, height: 151 },
+    fur: ['#efac7c','#b85119','#793819'], jewel: ['#f12b7a','#ffe2ee'],
+  },
 ]
+const defaultFace = { x: -105, y: -168, width: 216, height: 202 }
 const skin = computed(() => skins[heroIndex(props.hero)])
 function Part({ name, x, y, width, height }) {
   return h('svg', {
@@ -70,7 +93,7 @@ function Part({ name, x, y, width, height }) {
       <Part name="body" x="-82" y="-21" width="166" height="145"/>
       <path v-if="!rope" :fill="'url(#'+fur+')'" d="M29 16Q51 11 82 10L85 40Q57 55 37 51Z"/>
       <g class="face">
-        <Part name="face" x="-105" y="-168" width="216" height="202"/>
+        <Part name="face" v-bind="skin.faceBox || defaultFace"/>
         <g v-if="rank >= 2" transform="translate(2 -136) rotate(-5)" stroke-linejoin="round">
           <path d="M-42 14L-53-26L-22-10L0-43L22-10L53-26L42 14Q0 6-42 14Z"
             :fill="'url(#'+gold+')'" stroke="#c36b12" stroke-width="3"/>

@@ -25,17 +25,22 @@ const muted = ref(getMuted())
 const solo = ref(null)
 const round = computed(()=>solo.value || net.match.value)
 const fight = game==='arcade'
-const hero = ref(0)
+const hero = ref(({arcade:4,tug:2,blitz:5,flags:0})[game])
 const scene = ref(sceneIndex(game))
-const preview = computed(()=>fight ? [room.value?.players[0].hero ?? hero.value,room.value?.players[1]?.hero ?? (hero.value+1)%3] : [0,1])
+const opponent = computed(()=>{
+  const rival = {tug:1,blitz:0,flags:4}[game]
+  return fight || hero.value===rival ? (hero.value+1)%fighters.length : rival
+})
+const preview = computed(()=>[room.value?.players[0].hero ?? hero.value,room.value?.players[1]?.hero ?? opponent.value])
 const rules = computed(()=>{
   const {goal,seconds} = room.value?.settings || props.settings
   if (fight) return seconds+' 秒'+(solo.value ? '内打通三关，每关恢复体力，电脑逐关加快。' : '内击败对手，时间到时剩余体力多的一方获胜。')
-  const target = {tug:'任一队领先 '+goal+' 词',blitz:'先集齐 '+goal+' 颗星',flags:'同队三旗连线'}[game]
-  return target+'即胜，'+seconds+' 秒后按'+({tug:'两队答对的总词数',blitz:'个人星数',flags:'两队旗数'})[game]+'决胜。'
+  if (game==='flags') return '每局 '+seconds+' 秒，满格或到时比旗数。先赢两局获胜，三局后胜局相同则平局。'
+  const target = {tug:'任一队领先 '+goal+' 词',blitz:'先集齐 '+goal+' 颗星'}[game]
+  return target+'即胜，'+seconds+' 秒后按'+({tug:'两队答对的总词数',blitz:'个人星数'})[game]+'决胜。'
 })
 function practice() {
-  solo.value = createDuel(game,[{key,hero:hero.value,name:name.value.trim() || '我'},{key:'bot',name:'小键 · 电脑'}],
+  solo.value = createDuel(game,[{key,hero:hero.value,name:name.value.trim() || '我'},{key:'bot',hero:opponent.value,name:'小键 · 电脑'}],
     lang.value,{...props.settings,scene:scene.value},net.now()+3000,String(Date.now()))
 }
 function exit() {
@@ -75,7 +80,7 @@ async function copy(link) {
           <p v-if="fight">每打对一个词普攻 10 点，第 4 击自动放大招。单人 {{settings.seconds}} 秒内连闯三关，过关恢复体力并升级装备。</p>
           <p v-else>{{ info.desc }}{{ game==='blitz' ? '每 4 题出现一颗双倍星。' : '按进房顺序交替加入蓝橙两队。' }}</p>
           <template v-if="!room">
-            <strong>开局场景</strong>
+            <strong>开局场景 <small>· {{ scenes[scene].name }}</small></strong>
             <div class="maps">
               <button v-for="(place,i) in scenes" :key="place.art" :aria-pressed="scene===i" :disabled="busy" @click="scene=i">
                 <img :src="'/art/'+place.art+'.webp'" alt=""/>{{ place.name }}
@@ -87,21 +92,21 @@ async function copy(link) {
       </section>
       <section v-if="!room" class="panel">
         <h2>{{ invite ? '加入同学的对战' : '发起对战' }}</h2>
-        <div v-if="fight" class="pick">
+        <div class="pick">
           <div class="heroes">
             <button v-for="(f,i) in fighters" :key="i" :aria-pressed="hero===i" :disabled="busy" @click="hero=i">
               <ArenaHero :hero="i" still/>{{ f.name }}
             </button>
           </div>
-          <small>{{ fighters[hero].skill }} · {{ fighters[hero].desc }}</small>
+          <small v-if="fight" class="ability"><b>{{ fighters[hero].skill }}</b> · {{ fighters[hero].desc }}</small>
+          <small v-else>{{ rules }}</small>
         </div>
-        <small v-else>{{ rules }}</small>
         <label>对战昵称<input v-model="name" maxlength="10" placeholder="取个昵称吧" autocomplete="off" :disabled="busy"/></label>
         <form @submit.prevent="net.connect(false,invite,name,lang,hero,scene)">
           <input v-model="invite" aria-label="房间码" maxlength="6" :placeholder="'房间码 · '+duelCodes[game]+' 加 5 位数字'" autocomplete="off" :disabled="busy"/>
           <n-button type="primary" attr-type="submit" :disabled="busy || !invite.trim()">加入房间</n-button>
         </form>
-        <small>房主选择语言与场景，持码可加入。请使用昵称。</small>
+        <small>每人自选角色，加入房间后跟随房主的语言和场景。</small>
         <hr/>
         <div class="row">开局语言
           <n-radio-group v-model:value="lang" :disabled="busy">
@@ -122,7 +127,8 @@ async function copy(link) {
           <n-button size="small" @click="copy(true)">复制邀请链接</n-button>
         </div>
         <div v-for="(p,i) in room.players" :key="p.key" class="player">
-          <b :class="isTeam(game) && i%2 ? 'orange':'blue'">{{ isTeam(game) ? teamName(i%2) : fight ? fighters[heroIndex(p.hero)].name : i+1+' 号' }}</b>
+          <ArenaHero class="portrait" :hero="p.hero" still/>
+          <b :class="isTeam(game) && i%2 ? 'orange':'blue'">{{ (isTeam(game) ? teamName(i%2)+' · ' : '')+fighters[heroIndex(p.hero)].name }}</b>
           <strong>{{ p.name }}{{ p.key===key ? '（我）' : '' }}</strong>
           <small>{{ p.key===room.owner ? '房主' : p.ready ? '已准备' : '未准备' }}</small>
         </div>
@@ -154,19 +160,24 @@ section {border-radius:20px;overflow:hidden;background:var(--kp-surface);border:
 .maps,.heroes {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-top:8px}
 .heroes {grid-template-columns:repeat(3,minmax(0,1fr));margin:0 0 5px}
 .maps img {width:100%;aspect-ratio:1.6;display:block;border-radius:7px;object-fit:cover;margin-bottom:4px}
-.heroes svg {height:56px;margin:auto}
+.heroes svg {height:53px;flex-shrink:0}
+.portrait {width:38px;flex-shrink:0}
+.ability b {color:var(--kp-primary)}
+.pick small {display:block;line-height:1.5}
+.heroes button {display:flex;align-items:center;justify-content:center;gap:3px}
+@container(max-width:930px){.heroes button {flex-direction:column;gap:0}}
 button[aria-pressed] {border:2px solid transparent;cursor:pointer;border-radius:11px;padding:4px;background:var(--kp-subtle);color:inherit;font:600 13px/1.6 system-ui}
 button[aria-pressed=true] {border-color:var(--kp-primary);background:color-mix(in srgb,var(--kp-primary) 10%,transparent);color:var(--kp-primary)}
 button[aria-pressed]:hover {border-color:var(--kp-primary)}
 
 .detail,.panel {padding:clamp(15px,2.4cqw,26px)}
-.panel {display:flex;flex-direction:column;justify-content:space-between;gap:14px;min-width:0}
+.panel {display:flex;flex-direction:column;justify-content:space-between;gap:11px;min-width:0}
 hr {margin:3px 0;border:0;border-top:1px solid var(--kp-line)}
 label {font-weight:600}
 input {box-sizing:border-box;min-width:0;width:100%;border:1px solid var(--kp-line);background:var(--kp-subtle);border-radius:10px;font:inherit;color:inherit;padding:9px 12px;outline-color:var(--kp-primary)}
 label input {margin-top:6px;font-weight:400}
 form input {text-transform:uppercase}
-form + small {margin-top:-7px}
+form + small {margin-top:-4px}
 .row {justify-content:space-between;flex-wrap:wrap}
 .actions>* {flex:1}
 .actions :deep(.n-button),form :deep(.n-button) {height:42px}
