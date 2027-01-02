@@ -31,7 +31,9 @@ const busy=computed(()=>preparing.value||net.busy.value)
 const message = useMessage()
 const invite = ref(String(useRoute().query.room || '').toUpperCase())
 const name = ref(['蓝莓猫','闪电兔','星星狐','小海豹'][Math.floor(Math.random()*4)]+Math.floor(10+Math.random()*90))
-const lang = ref('zh')
+const wordLang = ref('zh')
+const lang = computed(()=>selection.value?.lang || wordLang.value)
+const langNames={zh:'中文',en:'英文',mix:'混合',num:'数字符号'}
 const muted = ref(getMuted())
 const solo = ref(null)
 const round = computed(()=>solo.value || net.match.value)
@@ -44,8 +46,9 @@ const opponent = computed(()=>{
 })
 const preview = computed(()=>[room.value?.players[0].hero ?? hero.value,room.value?.players[1]?.hero ?? opponent.value])
 const rounds = ref(3)
-const article = ref(game!=='flags' && useRoute().query.mode==='article' ? articles[0].id : '')
-watch([lang,article],()=>{selection.value=null},{flush:'sync'})
+const reading = ref(game!=='flags' && useRoute().query.mode==='article')
+const article = computed(()=>reading.value ? selection.value?.storyId || 'library' : '')
+watch([wordLang,reading],()=>{selection.value=null},{flush:'sync'})
 const options = computed(()=>({rounds:rounds.value,article:article.value,scene:scene.value}))
 const config = computed(()=>room.value?.settings || {...props.settings,...options.value})
 const passage = computed(()=>config.value.article==='library'
@@ -84,9 +87,9 @@ async function copy(link) {
   } catch { window.prompt('请手动复制',value) }
 }
 const assignment=useGameAssignment((g,row)=>{
-  lang.value=g.lang
+  wordLang.value=g.lang
   rounds.value=g.rounds
-  article.value=g.mode==='text'?'library':''
+  reading.value=g.mode==='text'
   selection.value=row
   launch(false)
 })
@@ -116,7 +119,7 @@ const assignment=useGameAssignment((g,row)=>{
           <h2>{{ {arcade:'打对出招，蓄力绝杀',tug:'齐心协力，拉过终点',blitz:'同题竞速，抢先摘星',flags:'选词占格，三旗连线'}[game] }}</h2>
           <p v-if="fight">每打对一题出招一次，第 4 击自动放大招。单人 {{ duelSeconds(config,true) }} 秒内连闯 {{config.rounds}} 关，过关恢复体力。</p>
           <p v-else>{{ info.desc }}{{ isTeam(game) ? '按进房顺序交替加入蓝橙两队。' : '' }}</p>
-          <p v-if="passage" class="excerpt">
+          <p v-if="passage && room" class="excerpt">
             <b>《{{ passage.title }}》 · 逐句挑战</b><br>
             {{ passage.paragraphs[0][room?.lang || lang] }}
             <small v-if="(room?.lang || lang)==='en' && !passage.custom">{{passage.paragraphs[0].zh}}</small>
@@ -152,20 +155,23 @@ const assignment=useGameAssignment((g,row)=>{
         </form>
         <small>每人自选角色，加入后跟随房主的赛制、内容和场景。</small>
         <hr/>
-        <div class="row">开局语言
-          <n-radio-group v-model:value="lang" :disabled="busy">
+        <div class="row" v-if="game!=='flags'">练习内容
+          <n-radio-group v-model:value="reading" :disabled="busy" aria-label="练习内容">
+            <n-radio-button :value="false">词库</n-radio-button><n-radio-button :value="true">文章</n-radio-button>
+          </n-radio-group>
+        </div>
+        <div class="row" v-if="!reading">开局语言
+          <n-radio-group v-model:value="wordLang" :disabled="busy">
             <n-radio-button value="zh">中文</n-radio-button><n-radio-button value="en">英文</n-radio-button>
           </n-radio-group>
         </div>
-        <div class="row" v-if="game!=='flags'">练习内容
-          <select v-model="article" :disabled="busy" aria-label="练习内容">
-            <option value="">单词 / 短语 / 词语</option>
-            <option value="library">网站 / 教师 / 我的文稿</option>
-            <option v-for="a in articles" :key="a.id" :value="a.id">文章 · {{a.title}}</option>
-          </select>
+        <MaterialPicker v-model="selection" :disabled="busy" :lang="reading?undefined:wordLang"
+          :kind="reading?'text':'words'" :game="game" :stories="articles"/>
+        <div v-if="passage" class="excerpt">
+          <b>{{langNames[lang]}} · 逐句挑战 · 共 {{passage.segments.length}} 句</b>
+          <div>{{passage.paragraphs[0][lang]}}</div>
+          <small v-if="lang==='en' && !passage.custom">{{passage.paragraphs[0].zh}}</small>
         </div>
-        <MaterialPicker v-if="!article || article==='library'" v-model="selection" :disabled="busy" :lang="lang"
-          :kind="article?'text':'words'" :game="game" :placeholder="article?'请选择文稿':undefined"/>
         <small v-if="selection?.mine">个人资料可直接陪练。联机时同学须先选用相同内容，房间不会发送原文。</small>
         <div class="row">{{fight?'局数 / 关数':'对战局数'}}
           <n-radio-group v-model:value="rounds" :disabled="busy" size="small">
@@ -183,7 +189,7 @@ const assignment=useGameAssignment((g,row)=>{
         <span v-if="error" role="alert">{{ error }}</span>
       </section>
       <section v-else class="panel">
-        <div class="row"><strong>{{ host ? '邀请同学' : '等待开局' }}</strong><small>{{ room.lang==='zh' ? '中文' : '英文' }} · {{ room.players.length }} / {{ capacity(game) }} 人</small></div>
+        <div class="row"><strong>{{ host ? '邀请同学' : '等待开局' }}</strong><small>{{langNames[room.lang]}} · {{ room.players.length }} / {{ capacity(game) }} 人</small></div>
         <small v-if="net.material.value">练习内容 · {{net.material.value.title}}</small>
         <div class="row ticket">
           <button title="复制房间码" @click="copy(false)">{{ code }}</button>
@@ -241,7 +247,8 @@ button[aria-pressed]:hover {border-color:var(--kp-primary)}
 .panel {display:flex;flex-direction:column;justify-content:space-evenly;gap:10px;min-width:0}
 .excerpt {padding:12px;border-radius:12px;background:var(--kp-subtle);font-size:14px}
 .excerpt small {display:block}
-select {font:inherit;color:inherit;background:var(--kp-subtle);padding:6px 10px;border-radius:10px;border:1px solid var(--kp-line)}
+.excerpt div,.excerpt small {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.panel .materials {margin:0}
 hr {margin:3px 0;border:0;border-top:1px solid var(--kp-line)}
 label {font-weight:600}
 input {box-sizing:border-box;min-width:0;width:100%;border:1px solid var(--kp-line);background:var(--kp-subtle);border-radius:10px;font:inherit;color:inherit;padding:9px 12px;outline-color:var(--kp-primary)}

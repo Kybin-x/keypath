@@ -27,7 +27,8 @@ const engineKey = ref(0)
 const choice = ref(useRoute().query.mode==='article' ? articles[0].id : '')
 const material=ref(null)
 const article = computed(()=>material.value ? textAdventure(material.value) : articles.find(a=>a.id===choice.value))
-const lang = ref('zh')
+const storyLang = ref('zh')
+const lang = computed(()=>material.value?.lang || storyLang.value)
 const retry = ref('')
 const stage = computed(()=>article.value ? Math.min(results.value.length+1,article.value.paragraphs.length) : Math.max(1,Math.min(story.value.length,3)))
 const accuracy = computed(()=>{
@@ -136,22 +137,23 @@ async function finish() {
 }
 
 const ending = computed(() => story.value[story.value.length - 1])
-const assignment=useGameAssignment((g,row)=>{lang.value=g.lang;material.value=row;start()},score)
+const assignment=useGameAssignment((g,row)=>{material.value=row;start()},score)
 </script>
 
 <template>
   <GameShell :level="stage" :win="!!article || chapter?.bonus>=300" @setup="state='ready'" game="quest" title="文字冒险 TypeQuest" :score="score" :state="state" @restart="start">
     <template #setup>
       <n-space vertical align="center">
-        <h2>选择冒险路线</h2>
+        <h2>文稿闯关</h2>
+        <MaterialPicker kind="text" v-model="material" placeholder="搜索文稿，或选择下方冒险路线" style="width:min(420px,75vw)"/>
+        <b>冒险路线</b>
         <div class="books">
           <button :aria-pressed="!choice && !material" @click="choice='';material=null">键盘神殿<small>分支故事 · 3 关</small></button>
           <button v-for="a in articles" :key="a.id" :aria-pressed="a.id===choice && !material" @click="choice=a.id;material=null">{{a.title}}<small>双语文章 · 5 关</small></button>
         </div>
-        <n-radio-group v-model:value="lang">
+        <n-radio-group v-if="!material && choice" v-model:value="storyLang">
             <n-radio-button value="zh">中文</n-radio-button><n-radio-button value="en">英文</n-radio-button>
         </n-radio-group>
-        <MaterialPicker kind="text" v-model="material" :lang="lang" placeholder="使用上方冒险路线"/>
         <template v-if="article">
           <p v-if="material">《{{material.title}}》 · {{article.paragraphs.length}} 段</p>
           <p>逐段输入全文，包含标点。每段准确率达到 90% 即可前进，每关最高 100 分。</p>

@@ -49,7 +49,7 @@ onMounted(async () => {
       </div>
     </form>
     <div class="catalog">
-      <router-link v-for="g in visible" :key="g.id" :to="{path:'/games/'+g.id,query:skill==='文章' && g.id!=='race' ? {mode:'article'} : {}}" :style="{ '--ink': g.color }">
+      <router-link v-for="g in visible" :key="g.id" :to="{path:'/games/'+g.id,query:skill==='文章' ? {mode:'article'} : {}}" :style="{ '--ink': g.color }">
         <n-card class="game-card" content-style="padding:0; display:flex; flex-direction:column" hoverable>
           <div class="art"><img :src="g.cover || `/art/${g.id}.webp`" alt="" />
             <span class="badge">{{ g.skill }}</span>

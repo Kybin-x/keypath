@@ -119,7 +119,8 @@ export function textAdventure(row){
   const content=row.content.replace(/\s+/g,' ').trim()
   const en=row.lang==='en'
   const lines=(content.match(/[^。！？!?\.]+[。！？!?\.]*|[。！？!?\.]+/g)||[])
-  const segments=lines.flatMap(line=>chunks(line,en?64:24)).map(s=>s.replace(/[。！？!?.]+$/,'').trim()).filter(Boolean)
+  const segments=row.lang==='num' ? chunks(content,24) :
+    lines.flatMap(line=>chunks(line,en?64:24)).map(s=>s.replace(/[。！？!?.]+$/,'').trim()).filter(Boolean)
   const paragraphs=[]
   const max=en?180:85
   for(const part of lines.flatMap(l=>chunks(l,max))){

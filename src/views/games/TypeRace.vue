@@ -44,7 +44,7 @@ const checkingPin = ref(true)
 const raceLang = ref('zh')
 const raceSource = ref(null)
 const pinnedTextId = ref(null)     // 管理员指定
-const textSelectMode = ref('random')  // random | pick
+const textSelectMode = ref(useRoute().query.mode==='article'?'pick':'random')  // random | pick
 
 
 const assignment=useGameAssignment((g,row)=>{
@@ -62,7 +62,7 @@ onMounted(async () => {
       selected.value=availableTexts.value.find(t=>t.id===settings.textId)
       textSelectMode.value='pick'
     }
-  }catch{ availableTexts.value=LOCAL_TEXTS }
+  }catch{ availableTexts.value=LOCAL_TEXTS.map(t=>({...t,kind:'text'})) }
   finally{checkingPin.value=false}
 })
 

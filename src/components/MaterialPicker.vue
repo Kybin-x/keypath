@@ -7,7 +7,7 @@ import { supabase } from '../lib/supabase'
 import { gameEntries, publicLists, listCategory, loadLibrary, prepareList, readMaterial, saveMaterial, wordEntries } from '../lib/materials'
 import { LOCAL_TEXTS } from '../data/texts'
 
-const props=defineProps({kind:{type:String,default:'words'},lang:String,game:String,library:Array,disabled:Boolean,placeholder:String})
+const props=defineProps({kind:{type:String,default:'words'},lang:String,game:String,library:Array,stories:Array,disabled:Boolean,placeholder:String})
 const selected=defineModel()
 const emit=defineEmits(['saved'])
 const user=useUserStore()
@@ -18,17 +18,26 @@ const title=ref(''),content=ref(''),editing=ref(null)
 const words=computed(()=>props.kind==='words')
 const english=computed(()=>props.lang==='en')
 const allowed=computed(()=>(props.library || rows.value).filter(r=>r.kind===props.kind && (!props.lang || r.lang===props.lang)))
-const key=computed(()=>typeof selected.value==='string'?selected.value:selected.value?.id||'default')
+const practice=computed(()=>!words.value && !props.lang)
+const languages={zh:'中文',en:'英文',mix:'混合',num:'数字符号'}
+const stories=computed(()=>practice.value ? (props.stories||[]).flatMap(a=>['zh','en'].map(lang=>({
+  id:'story-'+a.id+'-'+lang,storyId:a.id,lang,title:a.title,kind:'story',
+}))) : [])
+const key=computed(()=>typeof selected.value==='string'?selected.value:selected.value?.id||(practice.value?null:'default'))
 const options=computed(()=>{
-  const result=[{label:props.placeholder || (english.value?'网站与班级 · 英文单词':'网站 · 中文词语'),value:'default'}]
+  const result=practice.value?[]:[{label:props.placeholder || (english.value?'网站与班级 · 英文单词':'网站 · 中文词语'),value:'default'}]
   if(words.value && english.value && props.game!=='reef') result.push({label:'网站与班级 · 英文短语',value:'phrases'})
   if(words.value && english.value && ['tug','blitz','flags','arcade'].includes(props.game)){
     for(const [value,label] of Object.entries(publicLists)) result.push({label,value})
   }
   for(const r of allowed.value){
     const source=r.temporary?'临时':r.mine?'我的':r.is_global===false?'教师':'网站'
-    const suffix=words.value ? r.content.split('\n').length+' 条' : (props.lang?'':({en:'英文',zh:'中文',mix:'混合',num:'数字符号'})[r.lang]+' · ')+r.content.length+' 字'
-    result.push({label:source+' · '+r.title+'（'+suffix+'）',value:r.id})
+    const suffix=words.value ? r.content.split('\n').length+' 条' : (props.lang?'':languages[r.lang]+' · ')+r.content.length+' 字'
+    const category=practice.value && r.category ? ' · '+r.category : ''
+    result.push({label:source+' · '+r.title+'（'+suffix+category+'）',value:r.id})
+  }
+  for(const story of stories.value){
+    result.push({label:'游戏故事 · '+story.title+'（'+languages[story.lang]+'）',value:story.id})
   }
   return result
 })
@@ -56,7 +65,7 @@ watch(()=>selected.value,r=>{
   if(r?.temporary && !rows.value.some(x=>x.id===r.id))rows.value.unshift(r)
 },{immediate:true})
 function choose(id){
-  const item=allowed.value.find(r=>r.id===id)
+  const item=allowed.value.find(r=>r.id===id) || stories.value.find(r=>r.id===id)
   error.value=''
   if(item && words.value && !gameEntries(wordEntries(null,item.lang,item),props.game).length){
     error.value='这份词库没有适合当前玩法的词条，请换一份'
@@ -118,7 +127,8 @@ const restrictions={reef:'选用 3–10 个字母的单词',flags:'每条最多 
 <template>
   <div v-if="lang!=='letters'" class="materials">
     <div class="tools">
-      <b>{{words?'选择词库':'选择文稿'}}</b>
+      <b v-if="practice">打字练习文稿 <small>{{ loading?'加载中…':allowed.length+' 篇' }}</small></b>
+      <b v-else>{{words?'选择词库':'选择文稿'}}</b>
       <template v-if="selected?.mine && words">
         <n-button text size="small" :disabled="disabled" @click="open(selected)">编辑</n-button>
         <n-popconfirm @positive-click="remove">
@@ -128,9 +138,13 @@ const restrictions={reef:'选用 3–10 个字母的单词',flags:'每条最多 
       </template>
       <n-button v-if="!disabled && (lang || !words)" size="small" text type="primary" :disabled="disabled||loading" @click="open()">＋ 上传{{words?'词库':'文稿'}}</n-button>
     </div>
-    <n-select filterable :loading="loading" :disabled="disabled" :options="options" :value="key" @update:value="choose"/>
+    <n-select filterable :clearable="practice" :placeholder="practice ? (placeholder || '搜索文稿标题、分类或来源') : undefined" :loading="loading" :disabled="disabled" :options="options" :value="key" @update:value="choose"/>
+    <div v-if="practice && !disabled && !selected && allowed.length" class="suggestions">
+      <button v-for="doc in allowed.slice(0,3)" type="button" :key="doc.id" :title="doc.title" @click="choose(doc.id)">{{doc.title}}</button>
+    </div>
     <small v-if="error" role="alert">{{error}}</small>
     <small v-else-if="words && restrictions[game]">{{restrictions[game]}}</small>
+    <small v-else-if="practice && !disabled">可选网站、教师和我的文稿，语言随文稿切换{{stories.length?'，列表末尾还有双语故事':''}}。</small>
     <small v-else-if="!words && !disabled">可搜索网站、老师发布和自己保存的文稿</small>
     <n-modal v-model:show="modal" preset="card" style="width:min(530px,94vw)" :mask-closable="!saving" :closable="!saving" :close-on-esc="!saving"
       :title="(editing?'编辑':'导入')+(!lang?'':english?'英文':'中文')+(words?'词库':'文稿')">
@@ -153,6 +167,9 @@ const restrictions={reef:'选用 3–10 个字母的单词',flags:'每条最多 
 .materials {margin:10px auto;width:100%;min-width:0;text-align:left;display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
 .tools {display:flex;align-items:center;gap:10px;font-size:14px;flex-wrap:wrap}
 .tools b {margin-right:auto}
+.suggestions {display:flex;gap:6px;min-width:0}
+.suggestions button {min-width:0;max-width:45%;font:inherit;font-size:12px;padding:5px 9px;border-radius:8px;background:var(--kp-subtle);border:1px solid var(--kp-line);color:var(--kp-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.suggestions button:hover {border-color:var(--kp-primary);color:var(--kp-primary)}
 small {font-size:12px;color:var(--kp-muted)}
 .import-form {display:grid;gap:12px;color:var(--kp-text)}
 .import-form label {padding:14px;background:var(--kp-subtle);border-radius:12px}

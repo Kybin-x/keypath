@@ -325,7 +325,7 @@ onBeforeUnmount(()=>{
           <span v-else>{{ countdown ? '准备好了吗？' : '正在结算…' }}</span>
         </div>
         <input ref="input" aria-label="对战输入" :disabled="!playing" :maxlength="Math.max(80,...words.map(w=>w.word.length))"
-          :placeholder="article ? (lang==='en'?'保留空格，忽略大小写，不打句号':'输入上方整句，不打句号') : game==='flags' ? '输入任意未占格中的词' : '在这里打字，打对自动提交'"
+          :placeholder="article ? (lang==='num'?'按原文输入数字和符号':lang==='en'?'保留空格，忽略大小写，不打句号':'输入上方整句，不打句号') : game==='flags' ? '输入任意未占格中的词' : '在这里打字，打对自动提交'"
           autocomplete="off" autocapitalize="off" spellcheck="false"
           @input="type" @compositionstart="composing=true" @compositionend="endComposition"
           @paste.prevent @dragover.prevent @drop.prevent/>
